@@ -88,6 +88,7 @@ PLANS = {
         Rule(("backup_room_capacity",), "gte", "attendees", "备用场地需覆盖报名人数"), HOST)),
     "hybrid": Plan("现场加线上直播", "保留一场线下分享，超出限额的报名者可转为线上。", (
         "venue", "host", "stream", "registration", "notice", "digital", "checkin"), (
+        Rule(("room_capacity",), "gte", 1, "线下分享至少需要一个现场名额"),
         Rule(("room_capacity",), "lt", "attendees", "当前单场需有容量缺口"),
         Rule(("room_capacity", "online_capacity"), "gte", "attendees", "线下限额与线上名额之和需覆盖报名人数"),
         Rule(("stream_ready",), "eq", True, "直播设备和人员需就绪"), HOST, ORIGINAL_VENUE, DIGITAL)),

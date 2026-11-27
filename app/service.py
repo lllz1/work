@@ -30,8 +30,8 @@ class Project:
         if self.path is not None and self.path.exists():
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
 
-    def _view(self):
-        result = deepcopy(self.state)
+    def _view(self, state=None):
+        result = deepcopy(self.state if state is None else state)
         comparison = result.pop("comparison", None)
         previous = next(reversed(result["previous_plans"]), None)
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
@@ -88,26 +88,44 @@ class Project:
     def _apply_updates(self, message, proposed, revision, source, evidence=None):
         with self.lock:
             self._check_revision(revision)
-            state = deepcopy(self.state)
-            facts = state["facts"].copy()
-            updates = {key: value for key, value in proposed.items() if value != facts[key]}
-            if not updates:
-                raise ChangeError("输入与当前条件相同，项目没有新变化。")
-            state["revision"] += 1
-            state["history"].append({"id": f"change-{state['revision']}", "message": message,
-                                     "before": {key: facts[key] for key in updates}, "updates": updates,
-                                     "source": source})
-            if evidence:
-                state["history"][-1]["evidence"] = {key: evidence[key] for key in updates}
-            state["facts"].update(updates)
-            if state["active_plan"] is not None:
-                plan = state["active_plan"]
-                state["comparison"] = {"title": plan["title"], "facts": facts,
-                                       "tasks": [task["id"] for task in plan["tasks"]],
-                                       "history_start": len(state["history"]) - 1}
-                state["previous_plans"].append(plan)
-                state["active_plan"] = None
+            state = self._stage_change(message, proposed, source, evidence)
             return self._write(state)
+
+    def _stage_change(self, message, proposed, source, evidence=None):
+        state = deepcopy(self.state)
+        facts = state["facts"].copy()
+        updates = {key: value for key, value in proposed.items() if value != facts[key]}
+        if not updates:
+            raise ChangeError("输入与当前条件相同，项目没有新变化。")
+        state["revision"] += 1
+        change = {"id": f"change-{state['revision']}", "message": message,
+                  "before": {key: facts[key] for key in updates}, "updates": updates, "source": source}
+        if evidence:
+            change["evidence"] = {key: evidence[key] for key in updates}
+        state["history"].append(change)
+        state["facts"].update(updates)
+        if state["active_plan"] is not None:
+            plan = state["active_plan"]
+            state["comparison"] = {"title": plan["title"], "facts": facts,
+                                   "tasks": [task["id"] for task in plan["tasks"]],
+                                   "history_start": len(state["history"]) - 1}
+            state["previous_plans"].append(plan)
+            state["active_plan"] = None
+        return state
+
+    def scenario(self, updates, revision, *, preview, note=None):
+        updates = validate_updates(updates)
+        if not preview:
+            if not isinstance(note, str) or not 1 <= len(note.strip()) <= 400:
+                raise ChangeError("请填写 1 到 400 字的确认依据。")
+            return self._apply_updates(note.strip(), updates, revision, "scenario")
+        with self.lock:
+            self._check_revision(revision)
+            staged = self._stage_change("", updates, "scenario")
+            forecast = self._view(staged)
+            return {"revision": revision, "updates": staged["history"][-1]["updates"],
+                    "plans": forecast["plans"], "affected": forecast["affected"],
+                    "impact_baseline": forecast["impact_baseline"]}
 
     def approve(self, plan_id, revision):
         with self.lock:

@@ -107,7 +107,7 @@ def evaluate_plan(plan_id, facts, previous=None, prior_facts=None, active=None):
     statuses = {check["status"] for check in checks}
     status = "blocked" if "fail" in statuses else "pending" if "unknown" in statuses else "feasible"
     return {"id": plan_id, "title": plan.title, "approach": plan.approach, "status": status,
-            "hours": hours, "checks": checks, "tasks": tasks}
+            "hours": hours, "slack_hours": facts["deadline_hours"] - hours, "checks": checks, "tasks": tasks}
 
 
 def affected_tasks(facts, history, comparison=None, previous_plan_id=None):

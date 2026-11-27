@@ -32,6 +32,27 @@
 
     <div id="status" class="status" role="status" aria-live="polite" hidden></div>
 
+    <details id="scenario" class="panel scenario">
+      <summary><strong>条件推演</strong><span>试改条件，比较方案</span></summary>
+      <div class="scenario-layout">
+        <form id="scenario-form">
+          <fieldset id="scenario-fields" disabled>
+            <legend>推演条件</legend>
+            <div id="scenario-inputs"></div>
+          </fieldset>
+          <button id="scenario-preview" class="primary" disabled>比较推演结果</button>
+        </form>
+        <div class="scenario-output">
+          <div id="scenario-result" aria-live="polite"><p class="empty">修改左侧条件即可试算。推演期间，团队可以继续使用当前执行清单。</p></div>
+          <form id="scenario-apply-form" hidden>
+            <label for="scenario-note">这些条件已核实？填写确认依据后可正式录入。</label>
+            <input id="scenario-note" type="text" maxlength="400" required placeholder="例如：场务组已确认新的场地登记表">
+            <button class="primary" id="scenario-apply" disabled>确认为项目变更</button>
+          </form>
+        </div>
+      </div>
+    </details>
+
     <section class="analysis-layout" id="analysis" aria-label="应变分析">
       <aside class="input-panel panel" aria-labelledby="input-title">
         <h2 id="input-title">录入变更</h2>

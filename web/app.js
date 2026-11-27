@@ -5,6 +5,8 @@ const operators = { gte: "≥", lt: "<", eq: "=", lte: "≤" };
 let state;
 let busy = false;
 let importDraft = null;
+let scenarioRevision;
+let scenarioDraft = null;
 
 function node(tag, className = "", ...children) {
   const element = document.createElement(tag);
@@ -35,6 +37,17 @@ function announce(text, error = false) {
   elements.status.hidden = !text;
 }
 
+async function refreshOnConflict(error) {
+  if (error.status === 409) {
+    try {
+      state = await request("/api/state");
+      render();
+    } catch {
+      // Keep the last loaded view when the server is temporarily unavailable.
+    }
+  }
+}
+
 async function request(path, body, revision = state?.revision) {
   const options = body === undefined ? {} : {
     method: "POST",
@@ -61,13 +74,7 @@ async function mutate(path, body, successMessage, after, revision = state?.revis
     announce(successMessage);
     if (after) after();
   } catch (error) {
-    if (error.status === 409) {
-      try {
-        state = await request("/api/state");
-      } catch {
-        // Keep the last loaded view if a refresh also fails.
-      }
-    }
+    await refreshOnConflict(error);
     announce(error.message, true);
     elements.status.scrollIntoView({ block: "nearest" });
   } finally {
@@ -81,6 +88,10 @@ function renderControls() {
   elements.reset.disabled = busy || !state;
   elements["facts-file"].disabled = busy || !state;
   elements["import-apply"].disabled = busy || !importDraft;
+  elements["scenario-fields"].disabled = busy || !state;
+  elements["scenario-preview"].disabled = busy || !state || !Object.keys(scenarioUpdates()).length;
+  elements["scenario-note"].disabled = busy;
+  elements["scenario-apply"].disabled = busy || !scenarioDraft || !elements["scenario-note"].value.trim();
   for (const control of document.querySelectorAll("[data-mutation]")) {
     control.disabled = busy || control.dataset.locked === "true";
   }
@@ -122,14 +133,7 @@ elements["facts-file"].addEventListener("change", async () => {
       elements["import-apply"].hidden = false;
     }
   } catch (error) {
-    if (error.status === 409) {
-      try {
-        state = await request("/api/state");
-        render();
-      } catch {
-        // The next file selection can retry the preview.
-      }
-    }
+    await refreshOnConflict(error);
     elements["import-preview"].replaceChildren(node("p", "import-error", error.message));
   } finally {
     busy = false;
@@ -139,6 +143,129 @@ elements["facts-file"].addEventListener("change", async () => {
 
 elements["import-apply"].addEventListener("click", () => {
   if (importDraft) mutate("/api/import", importDraft.payload, "项目资料已导入，方案已重新计算。", clearImport, importDraft.revision);
+});
+
+function scenarioUpdates() {
+  const updates = {};
+  for (const input of elements["scenario-inputs"].querySelectorAll("[name]")) {
+    const value = input.type === "number" ? input.valueAsNumber : JSON.parse(input.value);
+    if (value !== state.facts[input.name]) updates[input.name] = value;
+  }
+  return updates;
+}
+
+function clearScenario(message) {
+  scenarioDraft = null;
+  elements["scenario-note"].value = "";
+  elements["scenario-apply-form"].hidden = true;
+  elements["scenario-result"].replaceChildren(empty(message));
+}
+
+function renderScenarioInputs() {
+  if (scenarioRevision === state.revision) return;
+  const wasEditing = scenarioRevision !== undefined && elements["scenario-form"].dataset.edited === "true";
+  clearScenario(wasEditing ? "项目已更新，已载入最新条件。可在此基础上重新推演。" : "修改条件即可试算。推演期间，团队可以继续使用当前执行清单。");
+  elements["scenario-form"].dataset.edited = "false";
+  const labels = Object.entries(state.catalog).map(([key, fact]) => {
+    let input;
+    if (fact.unit) {
+      input = node("input");
+      input.type = "number";
+      input.min = 0;
+      input.max = 1000000;
+      input.required = true;
+      input.value = state.facts[key];
+    } else {
+      input = node("select");
+      for (const value of [null, true, false]) {
+        const option = node("option", "", factValue(key, value));
+        option.value = JSON.stringify(value);
+        input.append(option);
+      }
+      input.value = JSON.stringify(state.facts[key]);
+    }
+    input.name = key;
+    return node("label", "", fact.label + (fact.unit ? "（" + fact.unit + "）" : ""), input);
+  });
+  elements["scenario-inputs"].replaceChildren(...labels);
+  scenarioRevision = state.revision;
+}
+
+function marginLabel(hours) {
+  return hours < 0 ? "超时 " + -hours + " 小时" : hours > 0 ? "富余 " + hours + " 小时" : "刚好到期";
+}
+
+function renderForecast(forecast) {
+  const before = new Map(state.plans.map(plan => [plan.id, plan]));
+  const after = new Map(forecast.plans.map(plan => [plan.id, plan]));
+  const rows = [...new Set([...after.keys(), ...before.keys()])].map(key => {
+    const old = before.get(key);
+    const next = after.get(key);
+    const previous = old ? statusLabels[old.status] : "未列入";
+    const status = next ? node("span", "badge " + next.status, statusLabels[next.status]) : "不再适用";
+    const decision = node("td", "", status);
+    if (next) {
+      const issues = next.checks.filter(check => check.status !== "pass");
+      if (issues.length) decision.append(node("details", "", node("summary", "", issues.length + " 项限制"),
+        node("ul", "checks", ...issues.map(check => node("li", check.status, describeCheck(check))))));
+    }
+    const estimate = next ? next.hours + " 小时" : "—";
+    const timing = node("td", "", estimate);
+    if (next && old && next.hours !== old.hours) timing.append(node("small", "", "原估算 " + old.hours + " 小时"));
+    const margin = node("td", "", next ? marginLabel(next.slack_hours) : "—");
+    if (next && old && next.slack_hours !== old.slack_hours) margin.append(node("small", "", "原为" + marginLabel(old.slack_hours)));
+    return node("tr", "", node("td", "", (next || old).title), node("td", "", previous), decision, timing, margin);
+  });
+  const headings = ["方案", "当前", "推演后", "预计准备", "距截止余量"];
+  const changes = Object.entries(forecast.updates).map(([key, value]) =>
+    state.catalog[key].label + " " + factValue(key, state.facts[key]) + " → " + factValue(key, value));
+  const viable = forecast.plans.filter(plan => plan.status === "feasible").length;
+  const result = elements["scenario-result"];
+  result.replaceChildren(node("h3", "", "推演结果 · " + viable + " 个方案可执行"),
+    node("p", "muted", changes.join("，")),
+    node("div", "table-wrap", node("table", "", node("thead", "", node("tr", "", ...headings.map(label => node("th", "", label)))),
+      node("tbody", "", ...rows))));
+  const tasks = forecast.affected.map(task => node("li", "", task.title + " · " + task.owner));
+  result.append(node("details", "", node("summary", "", "相对「" + forecast.impact_baseline + "」有 " + tasks.length + " 项任务受影响"),
+    node("ul", "checks", ...tasks)));
+  if (state.active_plan) {
+    result.append(node("p", "muted", "正式录入后将归档「" + state.active_plan.title + "」及其进度，再次定案时会检查可沿用的任务。"));
+  }
+  elements["scenario-apply-form"].hidden = false;
+}
+
+elements["scenario-form"].addEventListener("input", () => {
+  elements["scenario-form"].dataset.edited = "true";
+  clearScenario("点击「比较推演结果」查看这组条件下的可行方案。");
+  renderControls();
+});
+elements["scenario-note"].addEventListener("input", renderControls);
+elements["scenario-form"].addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!state || busy) return;
+  const updates = scenarioUpdates();
+  busy = true;
+  clearScenario("正在计算推演结果…");
+  renderControls();
+  try {
+    const forecast = await request("/api/scenario/preview", { updates }, scenarioRevision);
+    scenarioDraft = { revision: forecast.revision, updates: forecast.updates };
+    renderForecast(forecast);
+  } catch (error) {
+    await refreshOnConflict(error);
+    clearScenario(error.message);
+  } finally {
+    busy = false;
+    renderControls();
+  }
+});
+elements["scenario-apply-form"].addEventListener("submit", event => {
+  event.preventDefault();
+  if (scenarioDraft) {
+    const body = { updates: scenarioDraft.updates, note: elements["scenario-note"].value };
+    mutate("/api/scenario/apply", body, "推演条件及确认依据已录入，方案已重新计算。",
+      () => { elements["scenario-form"].dataset.edited = "false"; }, scenarioDraft.revision);
+  }
 });
 
 function renderHero() {
@@ -200,7 +327,7 @@ function planCard(plan) {
   const head = node("div", "plan-header", node("h3", "", plan.title), node("span", `badge ${plan.status}`, statusLabels[plan.status]));
   const checks = node("ul", "checks", ...plan.checks.map(check => node("li", check.status, describeCheck(check))));
   const details = node("details", "", node("summary", "", "查看约束检查"), checks);
-  const meta = node("div", "plan-meta", node("span", "muted", `准备时间估算 ${plan.hours} 小时`));
+  const meta = node("div", "plan-meta", node("span", "muted", `准备 ${plan.hours} 小时 · ${marginLabel(plan.slack_hours)}`));
   if (plan.status === "feasible" && !state.active_plan) {
     const approve = node("button", "outline", "采用方案");
     approve.type = "button";
@@ -215,6 +342,17 @@ function planCard(plan) {
   const carried = plan.tasks.filter(task => task.carried_from).length;
   if (carried) card.append(node("p", "", "可沿用 " + carried + " 项已完成工作，已从估算用时中扣除。"));
   if (exception) card.append(node("p", "muted", describeCheck(exception)));
+  const missing = plan.checks.find(check => check.status === "unknown");
+  if (missing) {
+    const tryField = node("button", "outline", "推演待确认条件");
+    tryField.type = "button";
+    tryField.dataset.mutation = "scenario";
+    tryField.addEventListener("click", () => {
+      elements.scenario.open = true;
+      elements["scenario-form"].elements.namedItem(missing.fields[0]).focus();
+    });
+    details.append(tryField);
+  }
   card.append(meta, details);
   return card;
 }
@@ -269,7 +407,8 @@ function renderEvidence() {
     const differences = Object.entries(change.updates).map(([key, value]) => (
       `${state.catalog[key].label}：${factValue(key, change.before[key])} → ${factValue(key, value)}`
     )).join("\n");
-    const item = node("article", "evidence-item", node("h3", "", `变更 ${index + 1}`), node("p", "", change.message), node("p", "", differences));
+    const origin = change.source === "scenario" ? " · 推演确认依据" : "";
+    const item = node("article", "evidence-item", node("h3", "", `变更 ${index + 1}${origin}`), node("p", "", change.message), node("p", "", differences));
     for (const [key, evidence] of Object.entries(change.evidence || {})) {
       item.append(node("p", "", state.catalog[key].label + " · 第 " + evidence.line + " 行 · " + evidence.note));
     }
@@ -292,6 +431,7 @@ function render() {
     elements["import-preview"].textContent = "项目条件已更新，请重新选择文件预览。";
   }
   renderHero();
+  renderScenarioInputs();
   renderSamples();
   renderImpacts();
   renderPlans();

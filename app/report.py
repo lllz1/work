@@ -34,7 +34,8 @@ def report_html(state):
     if not state["history"]:
         page.append('<p>当前采用原始活动资料。</p>')
     for number, change in enumerate(state["history"], 1):
-        page.append(f'<article id="{text(change["id"])}"><b>变更 {number} · {text(change["message"])}</b><ul>')
+        origin = " · 推演确认依据" if change.get("source") == "scenario" else ""
+        page.append(f'<article id="{text(change["id"])}"><b>变更 {number}{origin} · {text(change["message"])}</b><ul>')
         for key, value in change["updates"].items():
             spec = state["catalog"][key]
             before = display_value(change["before"][key], spec["unit"])
@@ -56,7 +57,9 @@ def report_html(state):
     labels = {"pass": "通过", "fail": "未通过", "unknown": "待确认"}
     operators = {"lt": "&lt;", "eq": "=", "gte": "≥", "lte": "≤"}
     for plan in state["plans"]:
-        page.append(f'<details><summary><b>{text(plan["title"])}</b> · {statuses[plan["status"]]} · {plan["hours"]} 小时</summary>')
+        slack = plan["slack_hours"]
+        margin = f"富余 {slack} 小时" if slack > 0 else f"超时 {-slack} 小时" if slack < 0 else "刚好到期"
+        page.append(f'<details><summary><b>{text(plan["title"])}</b> · {statuses[plan["status"]]} · 准备 {plan["hours"]} 小时 · {margin}</summary>')
         page.append(f'<p>{text(plan["approach"])}</p><ul>')
         for check in plan["checks"]:
             numeric = ""
