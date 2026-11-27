@@ -8,12 +8,13 @@ app/changes.py   本地变更识别和结构化字段校验
 app/planner.py   影响传播、方案检查和估算排程
 app/service.py   方案确认、任务跟踪与状态保存
 app/server.py    本机 HTTP API 与页面服务
+app/agentarts.py AgentArts 工作流调用与结果校验
 web/             中文交互演示
 ```
 
 ## 运行
 
-使用 Python 3.10 或更新版本，无需安装第三方包。
+使用 Python 3.10 或更新版本，无需安装第三方包。Windows 上可以双击 `start-demo.cmd` 打开演示，也可以在项目目录执行以下命令。
 
 ```powershell
 python -m app.server
@@ -29,3 +30,19 @@ python -m app.server
 4. 重置后，分别试用「关键人员退出」和「准备截止提前」。活动数据为演示用样例。
 
 准备时长按给定的任务依赖和负责人排程估算，假设每个负责人一次执行一项任务。方案通过检查表示满足样例的已知条件。
+
+运行中的方案遇到新条件会归档，下一轮影响分析从刚才的执行清单出发。这能覆盖直播联调等首次调整时新增的任务。
+
+接入华为云请参见 [AgentArts 工作流配置](docs/agentarts.md)。默认运行本地模式。当前提供的是单项目演示，初始资料、任务定义与备选方案放在 `app/case.py` 中。
+
+## 测试
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+测试覆盖变更分析、方案校验、任务依赖、进度重载、HTTP 请求处理以及按官方接口构造的 AgentArts 模拟响应。联调真实工作流需要已部署的 AgentArts 应用和调用凭证。
+
+## 恢复 Git 历史
+
+分发包内的 `project-change-agent.bundle` 包含完整提交历史。解压后可在该目录运行 `git clone project-change-agent.bundle project-change-agent-repo`，得到可继续开发的仓库。

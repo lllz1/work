@@ -15,7 +15,8 @@ class ConflictError(ValueError):
 
 
 def initial_state(revision=0):
-    return {"revision": revision, "facts": baseline(), "history": [], "active_plan": None, "previous_plans": []}
+    return {"revision": revision, "facts": baseline(), "history": [], "active_plan": None,
+            "previous_plans": [], "comparison": None}
 
 
 class Project:
@@ -30,8 +31,10 @@ class Project:
 
     def _view(self):
         result = deepcopy(self.state)
-        result.update(analyze(result["facts"], result["history"]))
+        comparison = result.pop("comparison", None)
+        result.update(analyze(result["facts"], result["history"], comparison))
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
+        result["impact_baseline"] = comparison["title"] if comparison else "原始安排"
         return result
 
     def view(self):
@@ -79,7 +82,11 @@ class Project:
                                      "source": self.mode})
             state["facts"].update(updates)
             if state["active_plan"] is not None:
-                state["previous_plans"].append(state["active_plan"])
+                plan = state["active_plan"]
+                state["comparison"] = {"title": plan["title"], "facts": facts,
+                                       "tasks": [task["id"] for task in plan["tasks"]],
+                                       "history_start": len(state["history"]) - 1}
+                state["previous_plans"].append(plan)
                 state["active_plan"] = None
             return self._write(state)
 

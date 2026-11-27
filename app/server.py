@@ -1,10 +1,12 @@
 import argparse
 import json
 import logging
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .agentarts import AgentArts, AgentArtsError
 from .changes import ChangeError
 from .service import ConflictError, Project
 
@@ -89,6 +91,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(422, {"error": str(error)})
         except ConflictError as error:
             self._json(409, {"error": str(error)})
+        except AgentArtsError as error:
+            self._json(502, {"error": str(error)})
         except OSError:
             logging.exception("Failed to process project change")
             self._json(500, {"error": "保存项目失败，请重试。"})
@@ -106,9 +110,18 @@ def main():
     parser = argparse.ArgumentParser(description="运行校园活动应变智能体原型")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--state-file", type=Path, default=ROOT / "data" / "state.json")
+    parser.add_argument("--open-browser", action="store_true", help="启动时在默认浏览器中打开演示")
     args = parser.parse_args()
-    with make_server(Project(args.state_file), args.port) as server:
-        print(f"演示地址 http://127.0.0.1:{server.server_port}", flush=True)
+    try:
+        provider = AgentArts.from_environment()
+    except ValueError as error:
+        parser.error(str(error))
+    project = Project(args.state_file, extract=provider.extract, mode="agentarts") if provider else Project(args.state_file)
+    with make_server(project, args.port) as server:
+        url = f"http://127.0.0.1:{server.server_port}"
+        print(f"演示地址 {url}", flush=True)
+        if args.open_browser:
+            webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -111,7 +111,7 @@ function renderSamples() {
 }
 
 function renderImpacts() {
-  elements["impact-count"].textContent = `${state.affected.length} 项受影响`;
+  elements["impact-count"].textContent = `基于${state.impact_baseline} · ${state.affected.length} 项受影响`;
   const affectedTitles = Object.fromEntries(state.affected.map(task => [task.id, task.title]));
   const items = state.affected.map(task => {
     const fields = task.fields.map(key => state.catalog[key].label).join("、");

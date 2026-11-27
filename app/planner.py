@@ -61,16 +61,18 @@ def evaluate_plan(plan_id, facts):
             "hours": hours, "checks": checks, "tasks": tasks}
 
 
-def affected_tasks(facts, history):
-    original = baseline()
+def affected_tasks(facts, history, comparison=None):
+    original = comparison["facts"] if comparison else baseline()
+    task_ids = comparison["tasks"] if comparison else ORIGINAL_TASKS
+    start = comparison["history_start"] if comparison else 0
     changed = {key for key, value in facts.items() if value != original[key]}
     latest = {}
-    for item in history:
+    for item in history[start:]:
         for key in item["updates"]:
             latest[key] = item["id"]
 
     affected = {}
-    for task in schedule(ORIGINAL_TASKS):
+    for task in schedule(task_ids):
         spec = TASKS[task["id"]]
         fields = [key for key in spec.watches if key in changed]
         upstream = [key for key in task["dependencies"] if key in affected]
@@ -84,9 +86,9 @@ def affected_tasks(facts, history):
     return list(affected.values())
 
 
-def analyze(facts, history):
+def analyze(facts, history, comparison=None):
     plans = [evaluate_plan(key, facts) for key in PLANS]
     order = {"feasible": 0, "pending": 1, "blocked": 2}
     plans.sort(key=lambda plan: order[plan["status"]])
     return {"catalog": {key: asdict(spec) for key, spec in FACTS.items()}, "sources": SOURCES,
-            "affected": affected_tasks(facts, history), "plans": plans}
+            "affected": affected_tasks(facts, history, comparison), "plans": plans}
