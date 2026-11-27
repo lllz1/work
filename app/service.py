@@ -1,0 +1,128 @@
+import json
+import os
+import tempfile
+from copy import deepcopy
+from pathlib import Path
+from threading import Lock
+
+from .case import DESCRIPTION, PLANS, SAMPLES, TITLE
+from .changes import ChangeError, read_local, validate_updates
+from .planner import analyze, baseline, evaluate_plan
+
+
+class ConflictError(ValueError):
+    pass
+
+
+def initial_state(revision=0):
+    return {"revision": revision, "facts": baseline(), "history": [], "active_plan": None, "previous_plans": []}
+
+
+class Project:
+    def __init__(self, path=None, extract=read_local, mode="local"):
+        self.path = Path(path) if path is not None else None
+        self.extract = extract
+        self.mode = mode
+        self.lock = Lock()
+        self.state = initial_state()
+        if self.path is not None and self.path.exists():
+            self.state = json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _view(self):
+        result = deepcopy(self.state)
+        result.update(analyze(result["facts"], result["history"]))
+        result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
+        return result
+
+    def view(self):
+        with self.lock:
+            return self._view()
+
+    def _write(self, state):
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
+                                             prefix=".state-", delete=False) as file:
+                temporary_path = Path(file.name)
+                try:
+                    json.dump(state, file, ensure_ascii=False, indent=2)
+                    file.close()
+                    os.replace(temporary_path, self.path)
+                finally:
+                    file.close()
+                    temporary_path.unlink(missing_ok=True)
+        self.state = state
+        return self._view()
+
+    def _check_revision(self, revision):
+        if type(revision) is not int or self.state["revision"] != revision:
+            raise ConflictError("项目已更新，请刷新页面后重试。")
+
+    def add_change(self, message, revision):
+        if not isinstance(message, str) or not (1 <= len(message.strip()) <= 1500):
+            raise ChangeError("请输入 1 到 1500 个字符的变更消息。")
+        message = message.strip()
+        with self.lock:
+            self._check_revision(revision)
+            facts = self.state["facts"].copy()
+        proposed = validate_updates(self.extract(message, facts))
+        updates = {key: value for key, value in proposed.items() if value != facts[key]}
+        if not updates:
+            raise ChangeError("这条消息与当前条件相同，项目没有新变化。")
+
+        with self.lock:
+            self._check_revision(revision)
+            state = deepcopy(self.state)
+            state["revision"] += 1
+            state["history"].append({"id": f"change-{state['revision']}", "message": message,
+                                     "before": {key: facts[key] for key in updates}, "updates": updates,
+                                     "source": self.mode})
+            state["facts"].update(updates)
+            if state["active_plan"] is not None:
+                state["previous_plans"].append(state["active_plan"])
+                state["active_plan"] = None
+            return self._write(state)
+
+    def approve(self, plan_id, revision):
+        if not isinstance(plan_id, str) or plan_id not in PLANS:
+            raise ChangeError("找不到这个方案。")
+        with self.lock:
+            self._check_revision(revision)
+            state = deepcopy(self.state)
+            if state["active_plan"] is not None:
+                raise ConflictError("当前条件已有执行中的方案。请在条件发生变更后重新定案。")
+            plan = evaluate_plan(plan_id, state["facts"])
+            if plan["status"] != "feasible":
+                raise ConflictError("只有通过约束检查的方案才能确认执行。")
+            state["active_plan"] = {"id": plan_id, "title": plan["title"], "approved_at": revision + 1,
+                                    "hours": plan["hours"], "tasks": [dict(task, done=False) for task in plan["tasks"]]}
+            state["revision"] += 1
+            return self._write(state)
+
+    def update_task(self, task_id, done, revision):
+        if not isinstance(task_id, str) or type(done) is not bool:
+            raise ChangeError("请指定任务和完成状态。")
+        with self.lock:
+            self._check_revision(revision)
+            state = deepcopy(self.state)
+            plan = state["active_plan"]
+            if plan is None:
+                raise ConflictError("请先确认一个方案。")
+            tasks = {task["id"]: task for task in plan["tasks"]}
+            if task_id not in tasks:
+                raise ChangeError("这项任务不在当前方案里。")
+            task = tasks[task_id]
+            if task["done"] == done:
+                return self._view()
+            if done and any(not tasks[key]["done"] for key in task["dependencies"]):
+                raise ConflictError("请先完成它依赖的任务。")
+            if not done and any(other["done"] and task_id in other["dependencies"] for other in tasks.values()):
+                raise ConflictError("请先取消已完成的后续依赖任务。")
+            task["done"] = done
+            state["revision"] += 1
+            return self._write(state)
+
+    def reset(self, revision):
+        with self.lock:
+            self._check_revision(revision)
+            return self._write(initial_state(revision + 1))
