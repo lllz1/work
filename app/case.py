@@ -105,4 +105,21 @@ SAMPLES = (
     {"label": "关键人员退出", "text": "原主讲人临时退出，替补主讲已确认。"},
     {"label": "准备截止提前", "text": "截止提前，只剩8小时完成准备。"},
     {"label": "补充备用场地证据", "text": "备用场地已确认，可以改订。"},
+    {"label": "场地与主讲同时变更", "text": "主场地最多容纳80人。原主讲人退出，替补主讲已确认。"},
 )
+
+
+def plan_options(facts):
+    options = dict(PLANS)
+    venue_shortage = facts["room_capacity"] < facts["attendees"]
+    if facts["host_slots"] or (not venue_shortage and facts["room_slots"] > 0):
+        return options
+    # A confirmed substitute covers one session. Split delivery needs separate availability.
+    substitute = Rule(("backup_host_ready",), "eq", True, "替补主讲需确认这一场档期")
+    for key in ("backup_room", "hybrid"):
+        base = PLANS[key]
+        options[key + "+backup_host"] = Plan(
+            base.title + "并启用替补主讲", base.approach + "由已确认档期的替补主讲承担分享。",
+            base.tasks, tuple(substitute if rule == HOST else rule for rule in base.rules),
+        )
+    return options

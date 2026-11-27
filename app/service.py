@@ -5,9 +5,10 @@ from copy import deepcopy
 from pathlib import Path
 from threading import Lock
 
-from .case import DESCRIPTION, PLANS, SAMPLES, TITLE
+from .case import DESCRIPTION, SAMPLES, TITLE, plan_options
 from .changes import ChangeError, read_local, validate_updates
-from .planner import analyze, baseline, evaluate_plan
+from .imports import read_facts_csv
+from .planner import analyze, baseline, evaluate_plan, schedule
 
 
 class ConflictError(ValueError):
@@ -32,7 +33,8 @@ class Project:
     def _view(self):
         result = deepcopy(self.state)
         comparison = result.pop("comparison", None)
-        result.update(analyze(result["facts"], result["history"], comparison))
+        previous = next(reversed(result["previous_plans"]), None)
+        result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
         result["impact_baseline"] = comparison["title"] if comparison else "原始安排"
         return result
@@ -69,17 +71,34 @@ class Project:
             self._check_revision(revision)
             facts = self.state["facts"].copy()
         proposed = validate_updates(self.extract(message, facts))
-        updates = {key: value for key, value in proposed.items() if value != facts[key]}
-        if not updates:
-            raise ChangeError("这条消息与当前条件相同，项目没有新变化。")
+        return self._apply_updates(message, proposed, revision, self.mode)
 
+    def import_csv(self, filename, content, revision, *, preview):
+        evidence = read_facts_csv(filename, content)
+        proposed = {key: row["value"] for key, row in evidence.items()}
+        if preview:
+            with self.lock:
+                self._check_revision(revision)
+                current = self.state["facts"]
+                return {"revision": revision, "rows": [
+                    dict(row, key=key, before=current[key]) for key, row in evidence.items()
+                ]}
+        return self._apply_updates(filename.strip(), proposed, revision, "csv", evidence)
+
+    def _apply_updates(self, message, proposed, revision, source, evidence=None):
         with self.lock:
             self._check_revision(revision)
             state = deepcopy(self.state)
+            facts = state["facts"].copy()
+            updates = {key: value for key, value in proposed.items() if value != facts[key]}
+            if not updates:
+                raise ChangeError("输入与当前条件相同，项目没有新变化。")
             state["revision"] += 1
             state["history"].append({"id": f"change-{state['revision']}", "message": message,
                                      "before": {key: facts[key] for key in updates}, "updates": updates,
-                                     "source": self.mode})
+                                     "source": source})
+            if evidence:
+                state["history"][-1]["evidence"] = {key: evidence[key] for key in updates}
             state["facts"].update(updates)
             if state["active_plan"] is not None:
                 plan = state["active_plan"]
@@ -91,18 +110,20 @@ class Project:
             return self._write(state)
 
     def approve(self, plan_id, revision):
-        if not isinstance(plan_id, str) or plan_id not in PLANS:
-            raise ChangeError("找不到这个方案。")
         with self.lock:
             self._check_revision(revision)
             state = deepcopy(self.state)
+            if not isinstance(plan_id, str) or plan_id not in plan_options(state["facts"]):
+                raise ChangeError("找不到适用于当前条件的方案。")
             if state["active_plan"] is not None:
                 raise ConflictError("当前条件已有执行中的方案。请在条件发生变更后重新定案。")
-            plan = evaluate_plan(plan_id, state["facts"])
+            comparison = state.get("comparison") or {}
+            previous = next(reversed(state["previous_plans"]), None)
+            plan = evaluate_plan(plan_id, state["facts"], previous, comparison.get("facts"))
             if plan["status"] != "feasible":
                 raise ConflictError("只有通过约束检查的方案才能确认执行。")
             state["active_plan"] = {"id": plan_id, "title": plan["title"], "approved_at": revision + 1,
-                                    "hours": plan["hours"], "tasks": [dict(task, done=False) for task in plan["tasks"]]}
+                                    "hours": plan["hours"], "tasks": plan["tasks"]}
             state["revision"] += 1
             return self._write(state)
 
@@ -126,6 +147,11 @@ class Project:
             if not done and any(other["done"] and task_id in other["dependencies"] for other in tasks.values()):
                 raise ConflictError("请先取消已完成的后续依赖任务。")
             task["done"] = done
+            if not done and task.pop("carried_from", None) is not None:
+                retained = {key for key, item in tasks.items() if "carried_from" in item}
+                for timing in schedule(tuple(tasks), retained):
+                    tasks[timing["id"]].update(timing)
+                plan["hours"] = max(item["finish"] for item in tasks.values())
             state["revision"] += 1
             return self._write(state)
 

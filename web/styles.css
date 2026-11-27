@@ -112,6 +112,15 @@ td:first-child { min-width: 155px; }
 #archives { margin-top: 12px; }
 footer { margin: 0 auto 28px; color: var(--muted); text-align: center; font-size: .78rem; }
 
+.import-area[open] { display: grid; gap: 10px; }
+.import-area input { width: 100%; font: inherit; font-size: .8rem; }
+.import-area a { color: var(--accent-dark); font-size: .83rem; }
+#import-preview { font-size: .8rem; overflow-wrap: anywhere; }
+#import-preview ul { padding-left: 18px; max-height: 240px; overflow: auto; }
+#import-preview li { margin: 6px 0; }
+#import-preview small { display: block; color: var(--muted); }
+.import-error { color: #823b33; }
+
 @media (max-width: 800px) {
   main, .topbar-content { width: calc(100% - 28px); }
   .topbar-content { gap: 15px; }

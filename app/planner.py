@@ -1,14 +1,14 @@
 from dataclasses import asdict
 from math import prod
 
-from .case import FACTS, ORIGINAL_TASKS, PLANS, SOURCES, TASKS
+from .case import FACTS, ORIGINAL_TASKS, SOURCES, TASKS, plan_options
 
 
 def baseline():
     return {key: spec.value for key, spec in FACTS.items()}
 
 
-def schedule(task_ids):
+def schedule(task_ids, retained=()):
     pending = list(task_ids)
     selected = set(pending)
     result = {}
@@ -19,9 +19,12 @@ def schedule(task_ids):
             dependencies = [key for key in task.after if key in selected]
             if any(key not in result for key in dependencies):
                 continue
-            start = max([owner_free_at.get(task.owner, 0)] + [result[key]["finish"] for key in dependencies])
-            finish = start + task.hours
-            owner_free_at[task.owner] = finish
+            if task_id in retained:
+                start = finish = 0
+            else:
+                start = max([owner_free_at.get(task.owner, 0)] + [result[key]["finish"] for key in dependencies])
+                finish = start + task.hours
+                owner_free_at[task.owner] = finish
             result[task_id] = {"id": task_id, "title": task.title, "owner": task.owner,
                                "start": start, "finish": finish, "dependencies": dependencies}
             pending.remove(task_id)
@@ -47,9 +50,55 @@ def evaluate_rule(rule, facts):
             "fields": list(dict.fromkeys(keys)), "left": left, "right": right, "operator": rule.operator}
 
 
-def evaluate_plan(plan_id, facts):
-    plan = PLANS[plan_id]
-    tasks = schedule(plan.tasks)
+def task_variant(task_id, plan_id, facts):
+    # A venue booking and a speaker briefing can survive a change of material format.
+    base, _, replacement = plan_id.partition("+")
+    if base == "split" and task_id in {"venue", "host"}:
+        capacity = facts["room_capacity"]
+        sessions = (facts["attendees"] + capacity - 1) // capacity if capacity else None
+        return ("split", sessions)
+    if task_id == "venue":
+        return base if base in {"backup_room", "split", "hybrid"} else "single-main-room"
+    if task_id == "host":
+        if replacement:
+            return "hybrid+backup_host" if base == "hybrid" else replacement
+        return plan_id if plan_id in {"backup_host", "split", "hybrid"} else "original-speaker-single-session"
+    return plan_id
+
+
+def reusable_tasks(plan_id, tasks, previous, facts, prior_facts):
+    if not previous or not prior_facts:
+        return set()
+    changed = {key for key in facts if facts[key] != prior_facts[key]}
+    # The preparation deadline affects the remaining schedule, not completed deliverables.
+    changed.discard("deadline_hours")
+    old = {task["id"]: task for task in previous["tasks"] if task["done"]}
+    retained = set()
+    for task in tasks:
+        key = task["id"]
+        if key not in old or task_variant(key, plan_id, facts) != task_variant(key, previous["id"], prior_facts):
+            continue
+        if changed.intersection(TASKS[key].watches):
+            continue
+        deps = set(task["dependencies"])
+        if deps == set(old[key]["dependencies"]) and deps.issubset(retained):
+            retained.add(key)
+    return retained
+
+
+def evaluate_plan(plan_id, facts, previous=None, prior_facts=None, active=None):
+    plan = plan_options(facts)[plan_id]
+    if active and active["id"] == plan_id:
+        tasks = active["tasks"]
+    else:
+        tasks = schedule(plan.tasks)
+        retained = reusable_tasks(plan_id, tasks, previous, facts, prior_facts)
+        if retained:
+            tasks = schedule(plan.tasks, retained)
+        for task in tasks:
+            task["done"] = task["id"] in retained
+            if task["done"]:
+                task["carried_from"] = previous["approved_at"]
     hours = max(task["finish"] for task in tasks)
     checks = [evaluate_rule(rule, facts) for rule in plan.rules]
     checks.append({"status": "pass" if hours <= facts["deadline_hours"] else "fail",
@@ -61,7 +110,7 @@ def evaluate_plan(plan_id, facts):
             "hours": hours, "checks": checks, "tasks": tasks}
 
 
-def affected_tasks(facts, history, comparison=None):
+def affected_tasks(facts, history, comparison=None, previous_plan_id=None):
     original = comparison["facts"] if comparison else baseline()
     task_ids = comparison["tasks"] if comparison else ORIGINAL_TASKS
     start = comparison["history_start"] if comparison else 0
@@ -75,6 +124,9 @@ def affected_tasks(facts, history, comparison=None):
     for task in schedule(task_ids):
         spec = TASKS[task["id"]]
         fields = [key for key in spec.watches if key in changed]
+        if previous_plan_id == "split" and task["id"] in {"venue", "host"}:
+            if task_variant(task["id"], "split", facts) != task_variant(task["id"], "split", original):
+                fields.extend(key for key in ("attendees", "room_capacity") if key in changed and key not in fields)
         upstream = [key for key in task["dependencies"] if key in affected]
         if fields or upstream:
             evidence = [latest[key] for key in fields if key in latest]
@@ -86,9 +138,10 @@ def affected_tasks(facts, history, comparison=None):
     return list(affected.values())
 
 
-def analyze(facts, history, comparison=None):
-    plans = [evaluate_plan(key, facts) for key in PLANS]
+def analyze(facts, history, comparison=None, previous=None, active=None):
+    prior_facts = comparison["facts"] if comparison else None
+    plans = [evaluate_plan(key, facts, previous, prior_facts, active) for key in plan_options(facts)]
     order = {"feasible": 0, "pending": 1, "blocked": 2}
     plans.sort(key=lambda plan: order[plan["status"]])
     return {"catalog": {key: asdict(spec) for key, spec in FACTS.items()}, "sources": SOURCES,
-            "affected": affected_tasks(facts, history, comparison), "plans": plans}
+            "affected": affected_tasks(facts, history, comparison, previous["id"] if previous else None), "plans": plans}

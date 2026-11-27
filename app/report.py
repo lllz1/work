@@ -1,0 +1,99 @@
+"""Export a self-contained planning report for sharing or offline inspection."""
+import argparse
+import html
+from pathlib import Path
+
+from .case import SAMPLES
+from .service import Project
+
+
+def text(value):
+    return html.escape(str(value))
+
+
+def display_value(value, unit):
+    if value is None:
+        return "待确认"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    return f"{value}{unit}"
+
+
+def report_html(state):
+    statuses = {"feasible": "可执行", "pending": "待补证", "blocked": "未通过"}
+    page = ['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            '<title>项目应变简报</title><style>',
+            'body{max-width:58rem;margin:auto;padding:2rem 1rem;font:16px/1.6 system-ui,sans-serif;color:#19332c}',
+            'h1,h2{line-height:1.3}h2{margin-top:2rem}details,article{border-top:1px solid #cbdbd3;padding:.6rem 0}',
+            'summary{cursor:pointer}p{margin:.45rem 0}.source{color:#52655e}li{margin:.3rem 0}',
+            '@media print{details>ul{display:block}} </style><main>',
+            f'<h1>{text(state["title"])} · 应变简报</h1>',
+            f'<p>项目修订 {state["revision"]} · 分析基准为{text(state["impact_baseline"])}。</p>',
+            '<h2>条件与依据</h2>']
+    if not state["history"]:
+        page.append('<p>当前采用原始活动资料。</p>')
+    for number, change in enumerate(state["history"], 1):
+        page.append(f'<article id="{text(change["id"])}"><b>变更 {number} · {text(change["message"])}</b><ul>')
+        for key, value in change["updates"].items():
+            spec = state["catalog"][key]
+            before = display_value(change["before"][key], spec["unit"])
+            detail = f'{before} → {display_value(value, spec["unit"])}'
+            row = change.get("evidence", {}).get(key)
+            if row:
+                detail += f'（第 {row["line"]} 行 · {row["note"]}）'
+            page.append(f'<li>{text(spec["label"])} · {text(detail)}</li>')
+        page.append('</ul></article>')
+    page.append('<h2>受影响的任务</h2>')
+    for task in state["affected"]:
+        sources = [text(state["sources"][task["source"]]["label"])]
+        for change_id in task["changes"]:
+            sources.append(f'<a href="#{text(change_id)}">{text(change_id)}</a>')
+        page.append(f'<p><b>{text(task["title"])}</b> · {text(task["owner"])} · {" / ".join(sources)}</p>')
+    if not state["affected"]:
+        page.append('<p>当前没有相对基准发生变化的任务。</p>')
+    page.append('<h2>方案比较</h2>')
+    labels = {"pass": "通过", "fail": "未通过", "unknown": "待确认"}
+    operators = {"lt": "&lt;", "eq": "=", "gte": "≥", "lte": "≤"}
+    for plan in state["plans"]:
+        page.append(f'<details><summary><b>{text(plan["title"])}</b> · {statuses[plan["status"]]} · {plan["hours"]} 小时</summary>')
+        page.append(f'<p>{text(plan["approach"])}</p><ul>')
+        for check in plan["checks"]:
+            numeric = ""
+            if type(check.get("left")) is int:
+                numeric = f'（{check["left"]} {operators[check["operator"]]} {check["right"]}）'
+            page.append(f'<li>{labels[check["status"]]} · {text(check["label"])}{numeric}</li>')
+        page.append('</ul></details>')
+    active = state["active_plan"]
+    if active:
+        page.append(f'<h2>执行清单 · {text(active["title"])}</h2><ol>')
+        for task in active["tasks"]:
+            status = "沿用完成" if task.get("carried_from") else "已完成" if task["done"] else "待完成"
+            page.append(f'<li>{text(task["title"])} · {text(task["owner"])} · {status}</li>')
+        page.append('</ol>')
+    page.append('</main></html>')
+    return "\n".join(page)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="从保存的项目进度或内置样例生成离线 HTML 简报")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--state", type=Path, help="已有的项目状态文件")
+    source.add_argument("--sample", action="store_true", help="演示场地和主讲同时变更")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.state and not args.state.is_file():
+        parser.error("找不到项目状态文件。")
+    if args.output.exists():
+        parser.error("输出文件已存在，请换一个文件名。")
+    project = Project(args.state)
+    if args.sample:
+        view = project.add_change(SAMPLES[-1]["text"], 0)
+        project.approve("hybrid+backup_host", view["revision"])
+    with args.output.open("x", encoding="utf-8") as file:
+        file.write(report_html(project.view()))
+    print(args.output)
+
+
+if __name__ == "__main__":
+    main()

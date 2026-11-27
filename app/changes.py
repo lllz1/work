@@ -54,6 +54,11 @@ def validate_updates(updates):
 def read_local(query, facts):
     del facts
     query = unicodedata.normalize("NFKC", query)
+    # Keep the confirmed destination in statements such as “主场地从200人降到80人”.
+    query = re.sub(
+        r"(?:从|由)?\s*\d+\s*(人|小时|场)\s*(?:降到|降至|缩至|缩到|调整为|改为|增至|升至|变为)\s*(\d+)\s*\1",
+        r"\2\1", query,
+    )
     updates = {}
     candidates = {key: set() for key in NUMERIC_FIELDS | BOOLEAN_FIELDS}
     for clause in re.split(r"[,。;！!？?\n]+", query):

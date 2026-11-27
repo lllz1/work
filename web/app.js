@@ -4,6 +4,7 @@ const checkLabels = { pass: "通过", fail: "未通过", unknown: "待确认" };
 const operators = { gte: "≥", lt: "<", eq: "=", lte: "≤" };
 let state;
 let busy = false;
+let importDraft = null;
 
 function node(tag, className = "", ...children) {
   const element = document.createElement(tag);
@@ -34,11 +35,11 @@ function announce(text, error = false) {
   elements.status.hidden = !text;
 }
 
-async function request(path, body) {
+async function request(path, body, revision = state?.revision) {
   const options = body === undefined ? {} : {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, revision: state.revision }),
+    body: JSON.stringify({ ...body, revision }),
   };
   const response = await fetch(path, options);
   const result = await response.json();
@@ -50,13 +51,13 @@ async function request(path, body) {
   return result;
 }
 
-async function mutate(path, body, successMessage, after) {
+async function mutate(path, body, successMessage, after, revision = state?.revision) {
   if (!state || busy) return;
   busy = true;
   renderControls();
   announce(path === "/api/changes" ? "正在分析变更…" : "正在保存…");
   try {
-    state = await request(path, body);
+    state = await request(path, body, revision);
     announce(successMessage);
     if (after) after();
   } catch (error) {
@@ -78,10 +79,67 @@ async function mutate(path, body, successMessage, after) {
 function renderControls() {
   elements["analyze-button"].disabled = busy || !state;
   elements.reset.disabled = busy || !state;
+  elements["facts-file"].disabled = busy || !state;
+  elements["import-apply"].disabled = busy || !importDraft;
   for (const control of document.querySelectorAll("[data-mutation]")) {
-    control.disabled = busy;
+    control.disabled = busy || control.dataset.locked === "true";
   }
 }
+
+function clearImport() {
+  importDraft = null;
+  elements["facts-file"].value = "";
+  elements["import-apply"].hidden = true;
+  elements["import-preview"].replaceChildren();
+}
+
+elements["facts-file"].addEventListener("change", async () => {
+  const file = elements["facts-file"].files[0];
+  clearImport();
+  if (!file || busy || !state) return;
+  busy = true;
+  renderControls();
+  try {
+    if (file.size > 32768) throw new Error("CSV 文件最多支持 32 KB。");
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let content;
+    try {
+      content = decoder.decode(await file.arrayBuffer());
+    } catch {
+      throw new Error("无法读取 UTF-8 CSV。请在 Excel 中另存为 CSV UTF-8。");
+    }
+    const payload = { filename: file.name, content };
+    const preview = await request("/api/import/preview", payload);
+    const changed = preview.rows.filter(row => row.value !== row.before);
+    const lines = preview.rows.map(row => {
+      const label = state.catalog[row.key].label;
+      const values = row.value === row.before ? "与当前一致" : factValue(row.key, row.before) + " → " + factValue(row.key, row.value);
+      return node("li", "", label + " · " + values, node("small", "", "第 " + row.line + " 行 · " + row.note));
+    });
+    elements["import-preview"].replaceChildren(node("strong", "", file.name + " · " + changed.length + " 项变化"), node("ul", "", ...lines));
+    if (changed.length) {
+      importDraft = { payload, revision: preview.revision };
+      elements["import-apply"].hidden = false;
+    }
+  } catch (error) {
+    if (error.status === 409) {
+      try {
+        state = await request("/api/state");
+        render();
+      } catch {
+        // The next file selection can retry the preview.
+      }
+    }
+    elements["import-preview"].replaceChildren(node("p", "import-error", error.message));
+  } finally {
+    busy = false;
+    renderControls();
+  }
+});
+
+elements["import-apply"].addEventListener("click", () => {
+  if (importDraft) mutate("/api/import", importDraft.payload, "项目资料已导入，方案已重新计算。", clearImport, importDraft.revision);
+});
 
 function renderHero() {
   elements["project-title"].textContent = state.title;
@@ -154,6 +212,8 @@ function planCard(plan) {
   if (plan.id === state.active_plan?.id) meta.append(node("span", "badge feasible", "执行中"));
   const exception = plan.checks.find(check => check.status === "fail") || plan.checks.find(check => check.status === "unknown");
   const card = node("article", `plan ${plan.status}`, head, node("p", "", plan.approach));
+  const carried = plan.tasks.filter(task => task.carried_from).length;
+  if (carried) card.append(node("p", "", "可沿用 " + carried + " 项已完成工作，已从估算用时中扣除。"));
   if (exception) card.append(node("p", "muted", describeCheck(exception)));
   card.append(meta, details);
   return card;
@@ -186,9 +246,18 @@ function renderTasks() {
     checkbox.dataset.mutation = "task";
     checkbox.addEventListener("change", () => mutate("/api/tasks", { task_id: task.id, done: checkbox.checked }, "任务状态已更新。"));
     const predecessors = task.dependencies.map(key => lookup[key].title).join("、") || "无";
-    const label = node("label", "task-status", checkbox, task.done ? "已完成" : "待完成");
+    const unfinished = task.dependencies.filter(id => !lookup[id].done);
+    const completedFollowers = plan.tasks.filter(other => other.done && other.dependencies.includes(task.id));
+    const locked = task.done ? completedFollowers.length > 0 : unfinished.length > 0;
+    checkbox.dataset.locked = String(locked);
+    const status = task.carried_from ? "沿用完成" : task.done ? "已完成" : locked ? "等待前置" : "待完成";
+    const label = node("label", "task-status", checkbox, status);
+    if (locked) {
+      label.title = task.done ? "撤销前请先撤销后续任务：" + completedFollowers.map(item => item.title).join("、")
+        : "等待完成：" + unfinished.map(id => lookup[id].title).join("、");
+    }
     return node("tr", "", node("td", "", task.title), node("td", "", task.owner),
-      node("td", "", `第 ${task.start}–${task.finish} 小时`), node("td", "", predecessors), node("td", "", label));
+      node("td", "", task.carried_from ? "此前已完成" : `第 ${task.start}–${task.finish} 小时`), node("td", "", predecessors), node("td", "", label));
   });
   elements.tasks.replaceChildren(node("h3", "active-heading", plan.title),
     node("div", "table-wrap", node("table", "", thead, node("tbody", "", ...rows))));
@@ -201,6 +270,9 @@ function renderEvidence() {
       `${state.catalog[key].label}：${factValue(key, change.before[key])} → ${factValue(key, value)}`
     )).join("\n");
     const item = node("article", "evidence-item", node("h3", "", `变更 ${index + 1}`), node("p", "", change.message), node("p", "", differences));
+    for (const [key, evidence] of Object.entries(change.evidence || {})) {
+      item.append(node("p", "", state.catalog[key].label + " · 第 " + evidence.line + " 行 · " + evidence.note));
+    }
     item.id = change.id;
     return item;
   }).reverse();
@@ -215,6 +287,10 @@ function renderEvidence() {
 }
 
 function render() {
+  if (importDraft && importDraft.revision !== state.revision) {
+    clearImport();
+    elements["import-preview"].textContent = "项目条件已更新，请重新选择文件预览。";
+  }
   renderHero();
   renderSamples();
   renderImpacts();

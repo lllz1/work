@@ -16,6 +16,7 @@
         <a href="#execution">执行清单</a>
         <a href="#evidence">证据与记录</a>
       </nav>
+      <a class="quiet" href="/report.html" download="project-report.html">导出简报</a>
       <button class="quiet" id="reset" type="button" disabled>重置演示</button>
     </div>
   </header>
@@ -43,6 +44,15 @@
           <h3>试用样例</h3>
           <div id="samples" class="samples"></div>
         </div>
+        <details class="sample-area import-area">
+          <summary>导入项目资料（CSV）</summary>
+          <p class="muted">填写活动条件和依据，可删除无关行。</p>
+          <a href="/facts-template.csv" download="活动条件模板.csv">下载 CSV 模板</a>
+          <label for="facts-file">选择 UTF-8 CSV 文件</label>
+          <input type="file" id="facts-file" accept=".csv,text/csv" disabled>
+          <div id="import-preview" aria-live="polite"></div>
+          <button id="import-apply" type="button" class="primary" hidden>应用到当前项目</button>
+        </details>
       </aside>
 
       <div class="results">

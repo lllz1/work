@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .agentarts import AgentArts, AgentArtsError
 from .changes import ChangeError
+from .report import report_html
 from .service import ConflictError, Project
 
 
@@ -16,6 +17,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/facts-template.csv": ("facts-template.csv", "text/csv; charset=utf-8"),
 }
 
 
@@ -24,10 +26,12 @@ class BadRequest(ValueError):
 
 
 class RequestHandler(BaseHTTPRequestHandler):
-    def _send(self, status, content, media_type):
+    def _send(self, status, content, media_type, filename=None):
         self.send_response(status)
         self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(len(content)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -63,6 +67,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/state":
             self._json(200, self.server.project.view())
+        elif path == "/report.html":
+            content = report_html(self.server.project.view()).encode("utf-8")
+            self._send(200, content, "text/html; charset=utf-8", "project-report.html")
         elif path in STATIC:
             filename, media_type = STATIC[path]
             self._send(200, (ROOT / "web" / filename).read_bytes(), media_type)
@@ -76,6 +83,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         project = self.server.project
         actions = {
             "/api/changes": lambda body: project.add_change(body.get("message"), body.get("revision")),
+            "/api/import/preview": lambda body: project.import_csv(body.get("filename"), body.get("content"), body.get("revision"), preview=True),
+            "/api/import": lambda body: project.import_csv(body.get("filename"), body.get("content"), body.get("revision"), preview=False),
             "/api/approval": lambda body: project.approve(body.get("plan_id"), body.get("revision")),
             "/api/tasks": lambda body: project.update_task(body.get("task_id"), body.get("done"), body.get("revision")),
             "/api/reset": lambda body: project.reset(body.get("revision")),
