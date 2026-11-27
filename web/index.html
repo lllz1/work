@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>应变台 · 项目协调智能体</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">变</span><span>应变台</span></a>
+      <nav aria-label="页面导航">
+        <a href="#analysis">应变分析</a>
+        <a href="#execution">执行清单</a>
+        <a href="#evidence">证据与记录</a>
+      </nav>
+      <button class="quiet" id="reset" type="button" disabled>重置演示</button>
+    </div>
+  </header>
+  <main id="top">
+    <section class="hero" aria-labelledby="project-title">
+      <div class="hero-info">
+        <div class="hero-meta"><span class="pill">校园活动样例</span><span id="mode"></span></div>
+        <h1 id="project-title">校园创客开放日</h1>
+        <p id="project-description">面向校内同学的创客作品体验、主讲分享与现场签到。</p>
+      </div>
+      <div class="metrics" id="metrics" aria-label="当前项目约束"></div>
+    </section>
+
+    <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+    <section class="analysis-layout" id="analysis" aria-label="应变分析">
+      <aside class="input-panel panel" aria-labelledby="input-title">
+        <h2 id="input-title">录入变更</h2>
+        <form id="change-form">
+          <label for="message">现场消息</label>
+          <textarea id="message" name="message" maxlength="1500" rows="5" required placeholder="例如：主场地最多容纳80人。"></textarea>
+          <button type="submit" class="primary" id="analyze-button" disabled>分析影响 <span aria-hidden="true">→</span></button>
+        </form>
+        <div class="sample-area">
+          <h3>试用样例</h3>
+          <div id="samples" class="samples"></div>
+        </div>
+      </aside>
+
+      <div class="results">
+        <section class="panel" aria-labelledby="impact-title">
+          <div class="section-top"><h2 id="impact-title">影响分析</h2><span id="impact-count" class="count"></span></div>
+          <div id="impacts" class="impact-list"></div>
+        </section>
+        <section class="panel" aria-labelledby="options-title">
+          <div class="section-top"><h2 id="options-title">备选方案</h2><span id="plan-count" class="count"></span></div>
+          <div id="plans" class="plan-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="execution" class="panel" aria-labelledby="execution-title">
+      <div class="section-top"><h2 id="execution-title">执行清单</h2><span id="execution-count" class="count"></span></div>
+      <div id="tasks"></div>
+    </section>
+
+    <section id="evidence" class="panel" aria-labelledby="evidence-title">
+      <div class="section-top"><h2 id="evidence-title">证据与记录</h2><span id="history-count" class="count"></span></div>
+      <div class="evidence-grid">
+        <div><h3>变更记录</h3><div id="history" class="evidence-list"></div></div>
+        <div><h3>原始资料</h3><div id="sources" class="evidence-list"></div></div>
+      </div>
+      <div id="archives"></div>
+    </section>
+  </main>
+  <footer>项目应变智能体 · 华为 ICT 大赛创新赛题二原型</footer>
+</body>
+</html>

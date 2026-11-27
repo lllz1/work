@@ -1,0 +1,119 @@
+import argparse
+import json
+import logging
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .changes import ChangeError
+from .service import ConflictError, Project
+
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+}
+
+
+class BadRequest(ValueError):
+    pass
+
+
+class RequestHandler(BaseHTTPRequestHandler):
+    def _send(self, status, content, media_type):
+        self.send_response(status)
+        self.send_header("Content-Type", media_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _json(self, status, payload):
+        self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _local_host(self):
+        hostname = self.headers.get("Host", "").partition(":")[0].lower()
+        if hostname in {"127.0.0.1", "localhost"}:
+            return True
+        self._json(400, {"error": "请从本机地址打开演示页面。"})
+        return False
+
+    def _body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise BadRequest("请求应使用 JSON 格式。")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 65536:
+                raise BadRequest("请求大小无效。")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeError, ValueError) as error:
+            raise BadRequest("请求不是有效的 JSON。") from error
+        if not isinstance(body, dict):
+            raise BadRequest("请求必须是 JSON 对象。")
+        return body
+
+    def do_GET(self):
+        if not self._local_host():
+            return
+        path = urlsplit(self.path).path
+        if path == "/api/state":
+            self._json(200, self.server.project.view())
+        elif path in STATIC:
+            filename, media_type = STATIC[path]
+            self._send(200, (ROOT / "web" / filename).read_bytes(), media_type)
+        else:
+            self._json(404, {"error": "找不到该页面。"})
+
+    def do_POST(self):
+        if not self._local_host():
+            return
+        path = urlsplit(self.path).path
+        project = self.server.project
+        actions = {
+            "/api/changes": lambda body: project.add_change(body.get("message"), body.get("revision")),
+            "/api/approval": lambda body: project.approve(body.get("plan_id"), body.get("revision")),
+            "/api/tasks": lambda body: project.update_task(body.get("task_id"), body.get("done"), body.get("revision")),
+            "/api/reset": lambda body: project.reset(body.get("revision")),
+        }
+        if path not in actions:
+            self._json(404, {"error": "找不到该操作。"})
+            return
+        try:
+            result = actions[path](self._body())
+        except BadRequest as error:
+            self._json(400, {"error": str(error)})
+        except ChangeError as error:
+            self._json(422, {"error": str(error)})
+        except ConflictError as error:
+            self._json(409, {"error": str(error)})
+        except OSError:
+            logging.exception("Failed to process project change")
+            self._json(500, {"error": "保存项目失败，请重试。"})
+        else:
+            self._json(200, result)
+
+
+def make_server(project, port):
+    server = ThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
+    server.project = project
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description="运行校园活动应变智能体原型")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--state-file", type=Path, default=ROOT / "data" / "state.json")
+    args = parser.parse_args()
+    with make_server(Project(args.state_file), args.port) as server:
+        print(f"演示地址 http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
