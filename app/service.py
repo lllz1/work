@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from threading import Lock
 
@@ -18,21 +19,26 @@ class ConflictError(ValueError):
 
 def initial_state(revision=0):
     return {"revision": revision, "facts": baseline(), "history": [], "active_plan": None,
-            "previous_plans": [], "comparison": None}
+            "previous_plans": [], "comparison": None, "task_log": []}
 
 
 class Project:
-    def __init__(self, path=None, extract=read_local, mode="local"):
+    def __init__(self, path=None, extract=read_local, mode="local", clock=None):
         self.path = Path(path) if path is not None else None
         self.extract = extract
         self.mode = mode
+        self.clock = clock or datetime.now
         self.lock = Lock()
         self.state = initial_state()
         if self.path is not None and self.path.exists():
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
 
+    def _stamp(self):
+        return self.clock().strftime("%Y-%m-%d %H:%M")
+
     def _view(self, state=None):
         result = deepcopy(self.state if state is None else state)
+        result.setdefault("task_log", [])
         comparison = result.pop("comparison", None)
         previous = next(reversed(result["previous_plans"]), None)
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
@@ -168,12 +174,20 @@ class Project:
             if not done and any(other["done"] and task_id in other["dependencies"] for other in tasks.values()):
                 raise ConflictError("请先取消已完成的后续依赖任务。")
             task["done"] = done
+            stamp = self._stamp()
+            if done:
+                task["completed_at"] = stamp
+            else:
+                task.pop("completed_at", None)
             if not done and task.pop("carried_from", None) is not None:
                 retained = {key for key, item in tasks.items() if "carried_from" in item}
                 for timing in schedule(tuple(tasks), retained):
                     tasks[timing["id"]].update(timing)
                 plan["hours"] = max(item["finish"] for item in tasks.values())
             state["revision"] += 1
+            state.setdefault("task_log", []).append({
+                "task": task_id, "title": task["title"], "owner": task["owner"],
+                "done": done, "at": stamp, "revision": state["revision"]})
             return self._write(state)
 
     def reset(self, revision):

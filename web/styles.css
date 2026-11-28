@@ -136,7 +136,7 @@ td:first-child { min-width: 155px; }
 .notice-card.done { background: #f2f6f4; }
 .notice-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
 .notice-text { margin: 0; color: #2c423c; font: inherit; font-size: .82rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
-.evidence-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
 .evidence-list { display: grid; gap: 7px; margin-top: 9px; }
 .evidence-item { border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; scroll-margin-top: 80px; }
 .evidence-item:target { outline: 2px solid var(--accent); }

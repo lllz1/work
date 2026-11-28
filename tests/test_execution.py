@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from app.planner import execution_board
@@ -129,3 +130,18 @@ class ExecutionTests(unittest.TestCase):
         self.assertIn("排程时间线", report)
         self.assertIn('<span class="tl-bar critical"', report)
         self.assertIn("完成直播联调", report)
+
+    def test_task_updates_are_logged_with_completion_time(self):
+        project = Project(clock=lambda: datetime(2026, 11, 28, 14, 30))
+        view = approve_hybrid(project)
+        view = project.update_task("venue", True, view["revision"])
+        self.assertEqual(view["active_plan"]["tasks"][0]["completed_at"], "2026-11-28 14:30")
+        self.assertEqual(view["task_log"], [{
+            "task": "venue", "title": "确认场地和场次", "owner": "场务组",
+            "done": True, "at": "2026-11-28 14:30", "revision": 3}])
+        view = project.update_task("venue", False, view["revision"])
+        self.assertNotIn("completed_at", view["active_plan"]["tasks"][0])
+        self.assertEqual([entry["done"] for entry in view["task_log"]], [True, False])
+        report = send_http(project, "/report.html")[2].decode("utf-8")
+        self.assertIn("执行记录", report)
+        self.assertIn("2026-11-28 14:30 · 场务组 · 确认场地和场次 · 撤销完成", report)

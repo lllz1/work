@@ -128,6 +128,13 @@ def report_html(state):
             for notice in state["notices"]:
                 page.append(f'<details><summary><b>{text(notice["title"])}</b></summary>'
                             f'<pre class="notice">{text(notice["text"])}</pre></details>')
+    if state.get("task_log"):
+        page.append('<h2>执行记录</h2><ul>')
+        for entry in state["task_log"]:
+            action = "完成" if entry["done"] else "撤销完成"
+            page.append(f'<li>{text(entry["at"])} · {text(entry["owner"])} · '
+                        f'{text(entry["title"])} · {action}</li>')
+        page.append('</ul>')
     page.append('</main></html>')
     return "\n".join(page)
 

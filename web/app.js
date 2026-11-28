@@ -542,6 +542,10 @@ function renderEvidence() {
     item.id = `source-${key}`;
     return item;
   }));
+  const log = (state.task_log || []).slice().reverse().map(entry => node("article", "evidence-item",
+    node("h3", "", entry.title),
+    node("p", "", `${entry.owner} · ${entry.done ? "完成" : "撤销完成"} · ${entry.at}`)));
+  elements["task-log"].replaceChildren(...(log.length ? log : [empty("勾选任务后，这里会记录完成时间。") ]));
   const archives = state.previous_plans.map(plan => node("li", "", `${plan.title} · ${plan.tasks.filter(task => task.done).length} / ${plan.tasks.length} 项完成`));
   elements.archives.replaceChildren(...(archives.length ? [node("details", "", node("summary", "", `已归档方案 ${archives.length} 个`), node("ul", "checks", ...archives))] : []));
 }
