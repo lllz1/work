@@ -8,6 +8,7 @@ from threading import Lock
 from .case import DESCRIPTION, SAMPLES, TITLE, plan_options
 from .changes import ChangeError, read_local, validate_updates
 from .imports import read_facts_csv
+from .notices import owner_notices
 from .planner import analyze, baseline, evaluate_plan, execution_board, schedule
 
 
@@ -36,6 +37,7 @@ class Project:
         previous = next(reversed(result["previous_plans"]), None)
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
         result["execution"] = execution_board(result["active_plan"])
+        result["notices"] = owner_notices(result["active_plan"], result["execution"], result["history"])
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
         result["impact_baseline"] = comparison["title"] if comparison else "原始安排"
         return result

@@ -39,6 +39,22 @@ function announce(text, error = false) {
   elements.status.hidden = !text;
 }
 
+async function copyText(text, message) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = node("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  announce(message);
+}
+
 async function refreshOnConflict(error) {
   if (error.status === 409) {
     try {
@@ -482,6 +498,30 @@ function renderTasks() {
 elements["task-owner"].addEventListener("change", renderTasks);
 elements["task-filter"].addEventListener("change", renderTasks);
 
+function renderNotices() {
+  const notices = state.notices || [];
+  const panel = elements.notices;
+  panel.hidden = !notices.length;
+  if (!notices.length) {
+    elements["notice-list"].replaceChildren();
+    return;
+  }
+  const cards = notices.map(notice => {
+    const copy = node("button", "outline", "复制");
+    copy.type = "button";
+    copy.setAttribute("aria-label", "复制" + notice.owner + "通知");
+    copy.addEventListener("click", () => copyText(notice.text, "已复制" + notice.owner + "通知。"));
+    return node("article", "notice-card" + (notice.done ? " done" : ""),
+      node("div", "notice-head", node("h3", "", notice.owner), copy),
+      node("pre", "notice-text", notice.text));
+  });
+  const all = node("button", "outline", "复制全部");
+  all.type = "button";
+  all.addEventListener("click", () => copyText(notices.map(notice => notice.text).join("\n\n"), "已复制全部分组通知。"));
+  elements["notice-list"].replaceChildren(
+    node("div", "notice-actions", node("span", "muted", "每条通知只包含本组任务和当前变更依据。"), all), ...cards);
+}
+
 function renderEvidence() {
   elements["history-count"].textContent = `${state.history.length} 条变更记录`;
   const history = state.history.map((change, index) => {
@@ -517,6 +557,7 @@ function render() {
   renderImpacts();
   renderPlans();
   renderTasks();
+  renderNotices();
   renderEvidence();
   renderControls();
 }

@@ -16,7 +16,7 @@ def display_value(value, unit):
         return "待确认"
     if isinstance(value, bool):
         return "是" if value else "否"
-    return f"{value}{unit}"
+    return f"{value} {unit}" if unit else str(value)
 
 
 def report_html(state):
@@ -35,6 +35,7 @@ def report_html(state):
             '.tl-bar{position:absolute;top:3px;bottom:3px;padding:0 3px;border-radius:3px;background:#2f7d6a;color:#fff;',
             'font-size:.7rem;line-height:1.35rem;white-space:nowrap;overflow:hidden}',
             '.tl-bar.critical{background:#9a5b16}',
+            'pre.notice{white-space:pre-wrap;font:inherit;margin:.4rem 0;padding:.6rem;background:#f6f9f8;border-radius:5px}',
             '@media print{details>ul{display:block}} </style><main>',
             f'<h1>{text(state["title"])} · 应变简报</h1>',
             f'<p>项目修订 {state["revision"]} · 分析基准为{text(state["impact_baseline"])}。</p>',
@@ -122,6 +123,11 @@ def report_html(state):
                         f'{text(task["title"])}</span>')
                 page.append('</div></div>')
             page.append('</div>')
+        if state.get("notices"):
+            page.append('<h2>分组通知</h2>')
+            for notice in state["notices"]:
+                page.append(f'<details><summary><b>{text(notice["title"])}</b></summary>'
+                            f'<pre class="notice">{text(notice["text"])}</pre></details>')
     page.append('</main></html>')
     return "\n".join(page)
 
