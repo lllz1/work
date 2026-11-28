@@ -160,7 +160,8 @@ def main():
         parser.error(str(error))
     if args.sample:
         view = project.add_change(SAMPLES[-1]["text"], 0)
-        project.approve("hybrid+backup_host", view["revision"])
+        view = project.approve("hybrid+backup_host", view["revision"])
+        project.update_task("venue", True, view["revision"])
     with args.output.open("x", encoding="utf-8") as file:
         file.write(report_html(project.view()))
     print(args.output)
