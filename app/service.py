@@ -75,7 +75,7 @@ class Project:
         comparison = result.pop("comparison", None)
         previous = next(reversed(result["previous_plans"]), None)
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
-        result["execution"] = execution_board(result["active_plan"])
+        result["execution"] = execution_board(result["active_plan"], result["facts"]["deadline_hours"])
         result["notices"] = owner_notices(result["active_plan"], result["execution"], result["history"])
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
         result["version"] = __version__

@@ -20,8 +20,10 @@ class NoticeTests(unittest.TestCase):
         venue = notices[0]
         self.assertEqual(venue["title"], "场务组 · 现场加线上直播")
         self.assertIn("1. 确认场地和场次（第 0–2 小时）", venue["text"])
+        self.assertIn("截止：距准备截止 48 小时，整体排程还需 9 小时，富余 39 小时。", venue["text"])
         self.assertIn("变更 1「场地通知：主场地最多容纳80人。」", venue["text"])
         self.assertIn("主场地观众限额：200 人 → 80 人", venue["text"])
+        self.assertIn("请立即启动：完成直播联调。", notices[2]["text"])
         registration = notices[3]["text"]
         self.assertIn("等待「确认场地和场次、确认主讲与主持流程、完成直播联调」", registration)
         self.assertIn("2. 核对签到名单（第 6–8 小时，等待「更新报名分配表」）", registration)

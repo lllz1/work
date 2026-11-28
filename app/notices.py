@@ -42,10 +42,18 @@ def owner_notices(plan, board, history):
                 timing += "，" + "，".join(notes)
             lines.append(f'{task["title"]}（{timing}）')
         body = [f'【{TITLE} · {plan["title"]}】{lane["owner"]}']
+        if board.get("deadline_hours") is not None:
+            margin = board.get("deadline_margin_hours")
+            margin_text = "富余 " + str(margin) + " 小时" if margin >= 0 else "超时 " + str(-margin) + " 小时"
+            body.append(f'截止：距准备截止 {board["deadline_hours"]} 小时，整体排程还需 '
+                        f'{board["remaining_hours"]} 小时，{margin_text}。')
         if lines:
             body.extend(f"{number}. {line}" for number, line in enumerate(lines, 1))
         else:
             body.append("本组任务已全部完成。")
+        urgent = [task["title"] for task in lane["tasks"] if board["tasks"][task["id"]]["start_now"]]
+        if urgent:
+            body.append("请立即启动：" + "、".join(urgent) + "。")
         if lane["completed"]:
             body.append("已完成：" + "、".join(lane["completed"]))
         if carried:

@@ -93,6 +93,7 @@
       <div id="execution-overview" hidden>
         <h3 id="execution-plan"></h3>
         <p id="execution-timing" aria-live="polite"></p>
+        <div id="execution-risk" class="risk-strip" aria-live="polite" hidden></div>
         <p class="muted">工时从现在起算，未完成任务按完整工时估算。固定当前排程时，关键任务的延误会推迟整体完工。</p>
         <div id="timeline" class="timeline-panel" hidden></div>
         <div class="task-filters">
@@ -101,6 +102,7 @@
             <option value="">全部状态</option><option value="ready">现在可做</option>
             <option value="waiting">等待前置</option><option value="queued">同组排队</option>
             <option value="done">已完成</option><option value="critical">未完成的关键任务</option>
+            <option value="urgent">需立即开始</option>
           </select></label>
         </div>
       </div>

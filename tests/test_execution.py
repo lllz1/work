@@ -21,11 +21,15 @@ class ExecutionTests(unittest.TestCase):
         view = approve_hybrid(project)
         board = view["execution"]
         self.assertEqual((board["remaining_hours"], board["ready_count"]), (9, 3))
+        self.assertEqual((board["deadline_hours"], board["deadline_margin_hours"]), (48, 39))
+        self.assertEqual(board["start_now"], ["stream"])
         rows = board["tasks"]
         self.assertEqual({key for key, row in rows.items() if row["status"] == "ready"}, {"venue", "host", "stream"})
         self.assertEqual(rows["registration"]["waiting_for"], ["venue", "host", "stream"])
         self.assertEqual(rows["stream"]["float_hours"], 0)
+        self.assertTrue(rows["stream"]["start_now"])
         self.assertEqual(rows["venue"]["float_hours"], 2)
+        self.assertFalse(rows["venue"]["start_now"])
         self.assertEqual(rows["checkin"]["float_hours"], 1)
         self.assertEqual({key for key, row in rows.items() if row["float_hours"] == 0},
                          {"stream", "registration", "notice", "digital"})
@@ -37,6 +41,7 @@ class ExecutionTests(unittest.TestCase):
             view = project.update_task(key, True, revision)
         board = view["execution"]
         self.assertEqual((board["remaining_hours"], board["ready_count"]), (3, 2))
+        self.assertEqual((board["deadline_margin_hours"], board["start_now"]), (45, ["notice"]))
         row = board["tasks"]["digital"]
         self.assertEqual((row["status"], row["owner_after"], row["waiting_for"]), ("queued", "notice", []))
         self.assertEqual((row["start"], row["finish"]), (2, 3))
@@ -72,10 +77,13 @@ class ExecutionTests(unittest.TestCase):
         applied = project.scenario({"deadline_hours": 7}, 3, preview=False, note="排期已核实")
         self.assertIsNone(applied["execution"])
         view = project.approve("hybrid", 4)
-        self.assertEqual(view["execution"], current["execution"])
+        for key in ("remaining_hours", "completed_count", "ready_count", "tasks", "timeline", "start_now"):
+            self.assertEqual(view["execution"][key], current["execution"][key])
+        self.assertEqual((view["execution"]["deadline_hours"], view["execution"]["deadline_margin_hours"]), (7, 0))
         self.assertEqual(view["active_plan"]["tasks"][2]["carried_from"], 2)
         view = project.update_task("stream", False, 5)
         self.assertEqual(view["execution"]["remaining_hours"], 9)
+        self.assertEqual(view["execution"]["deadline_margin_hours"], -2)
 
     def test_loads_prior_state_without_rewriting_it(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -130,6 +138,9 @@ class ExecutionTests(unittest.TestCase):
         self.assertIn("排程时间线", report)
         self.assertIn('<span class="tl-bar critical"', report)
         self.assertIn("完成直播联调", report)
+        self.assertIn("距准备截止 48 小时，当前排程富余 39 小时", report)
+        self.assertIn("需立即启动：</b>完成直播联调", report)
+        self.assertIn("</p>\n<ol>", report)
 
     def test_task_updates_are_logged_with_completion_time(self):
         project = Project(clock=lambda: datetime(2026, 11, 28, 14, 30))

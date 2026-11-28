@@ -104,6 +104,8 @@ td:first-child { min-width: 155px; }
 .task-status { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .task-status input { accent-color: var(--accent); }
 #execution-timing { margin: 8px 0 4px; color: var(--accent-dark); font-weight: 650; }
+.risk-strip { margin: 8px 0 7px; padding: 8px 10px; border-left: 3px solid #4b8f7f; border-radius: 5px; background: #f4f8f6; color: #2c423c; font-size: .82rem; line-height: 1.55; }
+.risk-strip.urgent { border-left-color: #a4651f; background: #fff7e9; color: #5e3b12; }
 .task-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0; }
 .task-filters select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--ink); background: #fff; }
 .task-filters select:focus-visible { outline: 2px solid var(--accent); }

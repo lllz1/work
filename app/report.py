@@ -87,14 +87,21 @@ def report_html(state):
         labels = {"ready": "现在可做", "queued": "同组排队", "waiting": "等待前置", "done": "已完成"}
         page.append(f'<h2>执行清单 · {text(active["title"])}</h2>')
         page.append(f'<p>已完成 {board["completed_count"]} / {len(titles)} 项。现在可做 {board["ready_count"]} 项。'
-                    f'按未完成任务的完整工时估算，还需 {board["remaining_hours"]} 小时。</p><ol>')
+                    f'按未完成任务的完整工时估算，还需 {board["remaining_hours"]} 小时。</p>')
+        if board.get("deadline_hours") is not None:
+            margin = board["deadline_margin_hours"]
+            margin_text = f"富余 {margin} 小时" if margin >= 0 else f"超时 {-margin} 小时"
+            page.append(f'<p>距准备截止 {board["deadline_hours"]} 小时，当前排程{margin_text}。</p>')
+        if board.get("start_now"):
+            urgent = "、".join(text(titles[key]) for key in board["start_now"])
+            page.append(f'<p><b>需立即启动：</b>{urgent}。</p>')
+        page.append('<ol>')
         for task in active["tasks"]:
             row = board["tasks"][task["id"]]
             details = [task["title"], task["owner"], "沿用完成" if task.get("carried_from") else labels[row["status"]]]
             if not task["done"]:
                 details.append(f'从现在起第 {row["start"]}–{row["finish"]} 小时')
-            if row["float_hours"] == 0:
-                details.append("关键任务")
+                details.append("关键任务，不可延后" if row["float_hours"] == 0 else f'可延后 {row["float_hours"]} 小时')
             if row["waiting_for"]:
                 details.append("等待" + "、".join(titles[key] for key in row["waiting_for"]))
             earlier = row["owner_after"]

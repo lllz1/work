@@ -185,6 +185,9 @@ class HttpTests(unittest.TestCase):
             status, content_type, body = send_http(project, path)
             self.assertEqual((status, content_type), (200, media))
             self.assertTrue(body)
+        status, _, body = send_http(project, "/")
+        self.assertIn(b'id="execution-risk"', body)
+        self.assertIn("需立即开始".encode("utf-8"), body)
 
         status, _, body = send_http(project, "/api/state")
         self.assertEqual(status, 200)

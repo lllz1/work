@@ -431,6 +431,9 @@ function renderTimeline() {
 function renderTasks() {
   const plan = state.active_plan;
   elements["execution-overview"].hidden = !plan;
+  elements["execution-risk"].hidden = true;
+  elements["execution-risk"].textContent = "";
+  elements["execution-risk"].classList.remove("urgent");
   renderTimeline();
   if (!plan) {
     executionRevision = null;
@@ -439,6 +442,7 @@ function renderTasks() {
     return;
   }
   const board = state.execution;
+  const lookup = Object.fromEntries(plan.tasks.map(task => [task.id, task]));
   const owner = elements["task-owner"];
   const filter = elements["task-filter"];
   if (executionRevision !== plan.approved_at) {
@@ -456,12 +460,24 @@ function renderTasks() {
   elements["execution-timing"].textContent = board.completed_count === plan.tasks.length
     ? "本方案任务已全部完成。"
     : `现在可做 ${board.ready_count} 项 · 预计还需 ${board.remaining_hours} 小时完成全部准备`;
-  const lookup = Object.fromEntries(plan.tasks.map(task => [task.id, task]));
-  const headers = ["任务", "负责人", "从现在起", "等待事项", "任务状态"];
+  const urgent = board.start_now || [];
+  const deadlineText = board.deadline_hours == null ? ""
+    : `距准备截止 ${board.deadline_hours} 小时 · 当前排程还需 ${board.remaining_hours} 小时 · `
+      + (board.deadline_margin_hours < 0 ? `超时 ${-board.deadline_margin_hours} 小时` : `富余 ${board.deadline_margin_hours} 小时`);
+  const urgentText = urgent.length
+    ? `需立即启动：${urgent.map(id => lookup[id]?.title || id).join("、")}`
+    : "";
+  const riskText = [deadlineText, urgentText].filter(Boolean).join(" · ");
+  elements["execution-risk"].textContent = riskText;
+  elements["execution-risk"].hidden = !riskText;
+  elements["execution-risk"].classList.toggle("urgent", urgent.length > 0);
+  const headers = ["任务", "负责人", "从现在起", "可延后", "等待事项", "任务状态"];
   const thead = node("thead", "", node("tr", "", ...headers.map(text => node("th", "", text))));
   const visible = plan.tasks.filter(task => {
     const row = board.tasks[task.id];
-    const matches = filter.value === "critical" ? row.float_hours === 0 : !filter.value || row.status === filter.value;
+    const matches = filter.value === "critical" ? row.float_hours === 0
+      : filter.value === "urgent" ? row.start_now
+      : !filter.value || row.status === filter.value;
     return matches && (!owner.value || task.owner === owner.value);
   });
   const rows = visible.map(task => {
@@ -478,7 +494,7 @@ function renderTasks() {
     const locked = task.done ? completedFollowers.length > 0 : row.waiting_for.length > 0;
     checkbox.dataset.locked = String(locked);
     checkbox.disabled = busy || locked;
-    const status = task.carried_from ? "沿用完成" : executionLabels[row.status];
+    const status = task.carried_from ? "沿用完成" : row.start_now ? "现在可做 · 立即启动" : executionLabels[row.status];
     const label = node("label", "task-status", checkbox, status);
     if (locked) {
       label.title = task.done ? "撤销前请先撤销后续任务：" + completedFollowers.map(item => item.title).join("、")
@@ -486,8 +502,10 @@ function renderTasks() {
     }
     const title = node("td", "", task.title);
     if (row.float_hours === 0) title.append(node("small", "critical-task", "关键任务"));
+    const delay = task.done ? "—" : row.float_hours === 0 ? "不可延后" : `${row.float_hours} 小时`;
     const cells = [title, node("td", "", task.owner),
       node("td", "", task.done ? "已完成" : `${row.start}–${row.finish} 小时`),
+      node("td", "", delay),
       node("td", "", waits.join("、") || "无"), node("td", "", label)];
     cells.forEach((cell, i) => cell.dataset.label = headers[i]);
     return node("tr", "", ...cells);

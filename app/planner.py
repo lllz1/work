@@ -34,7 +34,7 @@ def schedule(task_ids, retained=()):
     return list(result.values())
 
 
-def execution_board(plan):
+def execution_board(plan, deadline_hours=None):
     if plan is None:
         return None
     # Approval stores tasks in dependency and assignee order. Keep the approved
@@ -47,7 +47,7 @@ def execution_board(plan):
         key = task["id"]
         if key in done:
             rows[key] = {"status": "done", "start": 0, "finish": 0, "waiting_for": [],
-                         "owner_after": None, "float_hours": None}
+                         "owner_after": None, "float_hours": None, "start_now": False}
             continue
         waiting = [dep for dep in task["dependencies"] if dep not in done]
         earlier = last_for_owner.get(task["owner"])
@@ -70,6 +70,9 @@ def execution_board(plan):
         latest_start = row["start"] + row["float_hours"]
         for dep in predecessors[key]:
             latest_finish[dep] = min(latest_finish[dep], latest_start)
+    for key, row in rows.items():
+        if row["float_hours"] is not None:
+            row["start_now"] = row["status"] == "ready" and row["float_hours"] == 0
     lanes = []
     for task in plan["tasks"]:
         lane = next((item for item in lanes if item["owner"] == task["owner"]), None)
@@ -82,8 +85,12 @@ def execution_board(plan):
         else:
             lane["tasks"].append({"id": task["id"], "title": task.get("title", task["id"]), "start": row["start"],
                                   "finish": row["finish"], "critical": row["float_hours"] == 0})
+    start_now = [task["id"] for task in plan["tasks"] if rows[task["id"]]["start_now"]]
+    deadline_margin = None if deadline_hours is None else deadline_hours - remaining
     return {"remaining_hours": remaining, "completed_count": len(done),
             "ready_count": sum(row["status"] == "ready" for row in rows.values()), "tasks": rows,
+            "deadline_hours": deadline_hours, "deadline_margin_hours": deadline_margin,
+            "start_now": start_now,
             "timeline": {"span_hours": remaining, "lanes": lanes}}
 
 
