@@ -4,7 +4,7 @@ import html
 from pathlib import Path
 
 from .case import SAMPLES
-from .service import Project
+from .service import Project, StateError
 
 
 def text(value):
@@ -17,6 +17,10 @@ def display_value(value, unit):
     if isinstance(value, bool):
         return "是" if value else "否"
     return f"{value} {unit}" if unit else str(value)
+
+
+def version_note(state):
+    return f' · v{state["version"]}' if state.get("version") else ""
 
 
 def report_html(state):
@@ -38,7 +42,7 @@ def report_html(state):
             'pre.notice{white-space:pre-wrap;font:inherit;margin:.4rem 0;padding:.6rem;background:#f6f9f8;border-radius:5px}',
             '@media print{details>ul{display:block}} </style><main>',
             f'<h1>{text(state["title"])} · 应变简报</h1>',
-            f'<p>项目修订 {state["revision"]} · 分析基准为{text(state["impact_baseline"])}。</p>',
+            f'<p>项目修订 {state["revision"]}{version_note(state)} · 分析基准为{text(state["impact_baseline"])}。</p>',
             '<h2>条件与依据</h2>']
     if not state["history"]:
         page.append('<p>当前采用原始活动资料。</p>')
@@ -150,7 +154,10 @@ def main():
         parser.error("找不到项目状态文件。")
     if args.output.exists():
         parser.error("输出文件已存在，请换一个文件名。")
-    project = Project(args.state)
+    try:
+        project = Project(args.state)
+    except StateError as error:
+        parser.error(str(error))
     if args.sample:
         view = project.add_change(SAMPLES[-1]["text"], 0)
         project.approve("hybrid+backup_host", view["revision"])

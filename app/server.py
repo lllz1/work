@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from .agentarts import AgentArts, AgentArtsError
 from .changes import ChangeError
 from .report import report_html
-from .service import ConflictError, Project
+from .service import ConflictError, Project, StateError
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -128,7 +128,11 @@ def main():
         provider = AgentArts.from_environment()
     except ValueError as error:
         parser.error(str(error))
-    project = Project(args.state_file, extract=provider.extract, mode="agentarts") if provider else Project(args.state_file)
+    try:
+        project = (Project(args.state_file, extract=provider.extract, mode="agentarts")
+                   if provider else Project(args.state_file))
+    except StateError as error:
+        parser.error(str(error))
     with make_server(project, args.port) as server:
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"演示地址 {url}", flush=True)

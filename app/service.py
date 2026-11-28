@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from threading import Lock
 
-from .case import DESCRIPTION, SAMPLES, TITLE, plan_options
+from . import __version__
+from .case import DESCRIPTION, FACTS, SAMPLES, TITLE, plan_options
 from .changes import ChangeError, read_local, validate_updates
 from .imports import read_facts_csv
 from .notices import owner_notices
@@ -14,6 +15,10 @@ from .planner import analyze, baseline, evaluate_plan, execution_board, schedule
 
 
 class ConflictError(ValueError):
+    pass
+
+
+class StateError(RuntimeError):
     pass
 
 
@@ -31,7 +36,35 @@ class Project:
         self.lock = Lock()
         self.state = initial_state()
         if self.path is not None and self.path.exists():
-            self.state = json.loads(self.path.read_text(encoding="utf-8"))
+            self.state = self._load(self.path)
+
+    @staticmethod
+    def _load(path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as error:
+            raise StateError(f"无法读取项目进度文件 {path}，请检查它是否为 UTF-8 编码的 JSON。") from error
+        if not isinstance(data, dict):
+            raise StateError("项目进度文件的顶层结构应为 JSON 对象。")
+        revision = data.get("revision")
+        if type(revision) is not int or revision < 0:
+            raise StateError("项目进度文件缺少有效的修订号。")
+        try:
+            facts = validate_updates(data.get("facts"))
+        except ChangeError as error:
+            raise StateError(f"项目进度文件中的活动条件无效：{error}") from error
+        if set(facts) != set(FACTS):
+            raise StateError("项目进度文件缺少必要的活动条件，请从样例重新开始。")
+        for key in ("history", "previous_plans", "task_log"):
+            if not isinstance(data.get(key, []), list):
+                raise StateError(f"项目进度文件中的 {key} 字段格式不正确。")
+        if data.get("active_plan") is not None and not isinstance(data["active_plan"], dict):
+            raise StateError("项目进度文件中的执行方案格式不正确。")
+        state = initial_state(revision)
+        state.update(data)
+        state["facts"] = facts
+        state.setdefault("task_log", [])
+        return state
 
     def _stamp(self):
         return self.clock().strftime("%Y-%m-%d %H:%M")
@@ -45,6 +78,7 @@ class Project:
         result["execution"] = execution_board(result["active_plan"])
         result["notices"] = owner_notices(result["active_plan"], result["execution"], result["history"])
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
+        result["version"] = __version__
         result["impact_baseline"] = comparison["title"] if comparison else "原始安排"
         return result
 

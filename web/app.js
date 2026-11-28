@@ -290,6 +290,7 @@ function renderHero() {
   elements["project-title"].textContent = state.title;
   elements["project-description"].textContent = state.description;
   elements.mode.textContent = state.mode === "agentarts" ? "AgentArts 已配置" : "本地样例模式";
+  elements.version.textContent = state.version || "";
   const keys = ["attendees", "room_capacity", "host_slots", "deadline_hours"];
   elements.metrics.replaceChildren(...keys.map(key => {
     const fact = state.catalog[key];

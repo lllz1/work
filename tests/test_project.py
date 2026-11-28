@@ -11,7 +11,7 @@ from app.case import SAMPLES
 from app.changes import ChangeError, read_local
 from app.planner import baseline
 from app.server import RequestHandler
-from app.service import ConflictError, Project
+from app.service import ConflictError, Project, StateError, initial_state
 
 
 def plan_status(view, plan_id):
@@ -119,6 +119,35 @@ class AgentArtsTests(unittest.TestCase):
             read_result(workflow_stream({"updates": {}, "question": "请确认场地最终容量。"}))
         with self.assertRaises(ChangeError):
             read_result(workflow_stream({"updates": {"room_capacity": True}}))
+
+
+class StateFileTests(unittest.TestCase):
+    def test_corrupt_state_file_reports_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(StateError) as raised:
+                Project(path)
+            self.assertIn("无法读取项目进度文件", str(raised.exception))
+
+    def test_state_file_missing_conditions_is_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text(json.dumps({"revision": 3, "facts": {"attendees": 160}}), encoding="utf-8")
+            with self.assertRaisesRegex(StateError, "缺少必要的活动条件"):
+                Project(path)
+
+    def test_legacy_state_without_task_log_loads_with_defaults(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            state = initial_state()
+            state.pop("task_log")
+            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(Project(path).view()["task_log"], [])
+
+    def test_view_reports_version(self):
+        from app import __version__
+        self.assertEqual(Project().view()["version"], __version__)
 
 
 class MemorySocket:
