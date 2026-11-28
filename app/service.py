@@ -8,7 +8,7 @@ from threading import Lock
 from .case import DESCRIPTION, SAMPLES, TITLE, plan_options
 from .changes import ChangeError, read_local, validate_updates
 from .imports import read_facts_csv
-from .planner import analyze, baseline, evaluate_plan, schedule
+from .planner import analyze, baseline, evaluate_plan, execution_board, schedule
 
 
 class ConflictError(ValueError):
@@ -35,6 +35,7 @@ class Project:
         comparison = result.pop("comparison", None)
         previous = next(reversed(result["previous_plans"]), None)
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
+        result["execution"] = execution_board(result["active_plan"])
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
         result["impact_baseline"] = comparison["title"] if comparison else "原始安排"
         return result

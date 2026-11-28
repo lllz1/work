@@ -7,6 +7,8 @@ let busy = false;
 let importDraft = null;
 let scenarioRevision;
 let scenarioDraft = null;
+let executionRevision = null;
+const executionLabels = { ready: "现在可做", waiting: "等待前置", queued: "同组排队", done: "已完成" };
 
 function node(tag, className = "", ...children) {
   const element = document.createElement(tag);
@@ -336,7 +338,10 @@ function planCard(plan) {
     approve.addEventListener("click", () => mutate("/api/approval", { plan_id: plan.id }, `已采用「${plan.title}」，执行清单已生成。`));
     meta.append(approve);
   }
-  if (plan.id === state.active_plan?.id) meta.append(node("span", "badge feasible", "执行中"));
+  if (plan.id === state.active_plan?.id) {
+    const finished = state.execution.completed_count === state.active_plan.tasks.length;
+    meta.append(node("span", "badge feasible", finished ? "已完成" : "执行中"));
+  }
   const exception = plan.checks.find(check => check.status === "fail") || plan.checks.find(check => check.status === "unknown");
   const card = node("article", `plan ${plan.status}`, head, node("p", "", plan.approach));
   const carried = plan.tasks.filter(task => task.carried_from).length;
@@ -366,40 +371,73 @@ function renderPlans() {
 
 function renderTasks() {
   const plan = state.active_plan;
+  elements["execution-overview"].hidden = !plan;
   if (!plan) {
+    executionRevision = null;
     elements["execution-count"].textContent = "";
     elements.tasks.replaceChildren(empty("确认可执行方案后生成清单，按依赖顺序标记任务进度。"));
     return;
   }
-  const completed = plan.tasks.filter(task => task.done).length;
-  elements["execution-count"].textContent = `${completed} / ${plan.tasks.length} 项已完成`;
+  const board = state.execution;
+  const owner = elements["task-owner"];
+  const filter = elements["task-filter"];
+  if (executionRevision !== plan.approved_at) {
+    const owners = [...new Set(plan.tasks.map(task => task.owner))];
+    owner.replaceChildren(...["", ...owners].map(value => {
+      const option = node("option", "", value || "全部负责人");
+      option.value = value;
+      return option;
+    }));
+    owner.value = filter.value = "";
+    executionRevision = plan.approved_at;
+  }
+  elements["execution-count"].textContent = `${board.completed_count} / ${plan.tasks.length} 项已完成`;
+  elements["execution-plan"].textContent = plan.title;
+  elements["execution-timing"].textContent = board.completed_count === plan.tasks.length
+    ? "本方案任务已全部完成。"
+    : `现在可做 ${board.ready_count} 项 · 预计还需 ${board.remaining_hours} 小时完成全部准备`;
   const lookup = Object.fromEntries(plan.tasks.map(task => [task.id, task]));
-  const headers = ["任务", "负责人", "预计时段（确认后）", "前置任务", "完成状态"];
+  const headers = ["任务", "负责人", "从现在起", "等待事项", "任务状态"];
   const thead = node("thead", "", node("tr", "", ...headers.map(text => node("th", "", text))));
-  const rows = plan.tasks.map(task => {
+  const visible = plan.tasks.filter(task => {
+    const row = board.tasks[task.id];
+    const matches = filter.value === "critical" ? row.float_hours === 0 : !filter.value || row.status === filter.value;
+    return matches && (!owner.value || task.owner === owner.value);
+  });
+  const rows = visible.map(task => {
+    const row = board.tasks[task.id];
     const checkbox = node("input");
     checkbox.type = "checkbox";
     checkbox.checked = task.done;
     checkbox.setAttribute("aria-label", `完成${task.title}`);
     checkbox.dataset.mutation = "task";
     checkbox.addEventListener("change", () => mutate("/api/tasks", { task_id: task.id, done: checkbox.checked }, "任务状态已更新。"));
-    const predecessors = task.dependencies.map(key => lookup[key].title).join("、") || "无";
-    const unfinished = task.dependencies.filter(id => !lookup[id].done);
+    const waits = row.waiting_for.map(id => lookup[id].title);
+    if (row.owner_after && !row.waiting_for.includes(row.owner_after)) waits.push("同组先做「" + lookup[row.owner_after].title + "」");
     const completedFollowers = plan.tasks.filter(other => other.done && other.dependencies.includes(task.id));
-    const locked = task.done ? completedFollowers.length > 0 : unfinished.length > 0;
+    const locked = task.done ? completedFollowers.length > 0 : row.waiting_for.length > 0;
     checkbox.dataset.locked = String(locked);
-    const status = task.carried_from ? "沿用完成" : task.done ? "已完成" : locked ? "等待前置" : "待完成";
+    checkbox.disabled = busy || locked;
+    const status = task.carried_from ? "沿用完成" : executionLabels[row.status];
     const label = node("label", "task-status", checkbox, status);
     if (locked) {
       label.title = task.done ? "撤销前请先撤销后续任务：" + completedFollowers.map(item => item.title).join("、")
-        : "等待完成：" + unfinished.map(id => lookup[id].title).join("、");
+        : "等待完成：" + waits.join("、");
     }
-    return node("tr", "", node("td", "", task.title), node("td", "", task.owner),
-      node("td", "", task.carried_from ? "此前已完成" : `第 ${task.start}–${task.finish} 小时`), node("td", "", predecessors), node("td", "", label));
+    const title = node("td", "", task.title);
+    if (row.float_hours === 0) title.append(node("small", "critical-task", "关键任务"));
+    const cells = [title, node("td", "", task.owner),
+      node("td", "", task.done ? "已完成" : `${row.start}–${row.finish} 小时`),
+      node("td", "", waits.join("、") || "无"), node("td", "", label)];
+    cells.forEach((cell, i) => cell.dataset.label = headers[i]);
+    return node("tr", "", ...cells);
   });
-  elements.tasks.replaceChildren(node("h3", "active-heading", plan.title),
-    node("div", "table-wrap", node("table", "", thead, node("tbody", "", ...rows))));
+  elements.tasks.replaceChildren(rows.length ? node("div", "table-wrap", node("table", "execution-table", thead, node("tbody", "", ...rows)))
+    : empty("当前筛选条件下没有任务。"));
 }
+
+elements["task-owner"].addEventListener("change", renderTasks);
+elements["task-filter"].addEventListener("change", renderTasks);
 
 function renderEvidence() {
   elements["history-count"].textContent = `${state.history.length} 条变更记录`;

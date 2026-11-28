@@ -34,6 +34,46 @@ def schedule(task_ids, retained=()):
     return list(result.values())
 
 
+def execution_board(plan):
+    if plan is None:
+        return None
+    # Approval stores tasks in dependency and assignee order. Keep the approved
+    # durations and order even when a saved project predates the current catalog.
+    done = {task["id"] for task in plan["tasks"] if task["done"]}
+    rows = {}
+    last_for_owner = {}
+    predecessors = {}
+    for task in plan["tasks"]:
+        key = task["id"]
+        if key in done:
+            rows[key] = {"status": "done", "start": 0, "finish": 0, "waiting_for": [],
+                         "owner_after": None, "float_hours": None}
+            continue
+        waiting = [dep for dep in task["dependencies"] if dep not in done]
+        earlier = last_for_owner.get(task["owner"])
+        predecessors[key] = set(waiting)
+        if earlier:
+            predecessors[key].add(earlier)
+        start = max((rows[dep]["finish"] for dep in predecessors[key]), default=0)
+        duration = task["finish"] - task["start"]
+        status = "waiting" if waiting else "queued" if earlier else "ready"
+        rows[key] = {"status": status, "start": start, "finish": start + duration,
+                     "waiting_for": waiting, "owner_after": earlier}
+        last_for_owner[task["owner"]] = key
+
+    remaining = max((row["finish"] for row in rows.values()), default=0)
+    # A successor can depend on a deliverable or on the same team's availability.
+    latest_finish = dict.fromkeys(predecessors, remaining)
+    for key in reversed(predecessors):
+        row = rows[key]
+        row["float_hours"] = latest_finish[key] - row["finish"]
+        latest_start = row["start"] + row["float_hours"]
+        for dep in predecessors[key]:
+            latest_finish[dep] = min(latest_finish[dep], latest_start)
+    return {"remaining_hours": remaining, "completed_count": len(done),
+            "ready_count": sum(row["status"] == "ready" for row in rows.values()), "tasks": rows}
+
+
 def evaluate_rule(rule, facts):
     keys = list(rule.left)
     if isinstance(rule.right, str):
