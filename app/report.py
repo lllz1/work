@@ -27,6 +27,14 @@ def report_html(state):
             'body{max-width:58rem;margin:auto;padding:2rem 1rem;font:16px/1.6 system-ui,sans-serif;color:#19332c}',
             'h1,h2{line-height:1.3}h2{margin-top:2rem}details,article{border-top:1px solid #cbdbd3;padding:.6rem 0}',
             'summary{cursor:pointer}p{margin:.45rem 0}.source{color:#52655e}li{margin:.3rem 0}',
+            '.tl{margin:.7rem 0}.tl-row{display:flex;gap:.6rem;align-items:center;margin:.32rem 0}',
+            '.tl-owner{flex:none;width:4.5em;font-size:.85rem;color:#52655e}',
+            '.tl-track{position:relative;flex:1;height:1.5rem;background:#f1f5f3;border-radius:4px}',
+            '.tl-axis .tl-track{height:1rem;background:none}',
+            '.tl-tick{position:absolute;top:0;transform:translateX(-50%);font-size:.7rem;color:#52655e}',
+            '.tl-bar{position:absolute;top:3px;bottom:3px;padding:0 3px;border-radius:3px;background:#2f7d6a;color:#fff;',
+            'font-size:.7rem;line-height:1.35rem;white-space:nowrap;overflow:hidden}',
+            '.tl-bar.critical{background:#9a5b16}',
             '@media print{details>ul{display:block}} </style><main>',
             f'<h1>{text(state["title"])} · 应变简报</h1>',
             f'<p>项目修订 {state["revision"]} · 分析基准为{text(state["impact_baseline"])}。</p>',
@@ -89,6 +97,31 @@ def report_html(state):
                 details.append(f'同组先做「{titles[earlier]}」')
             page.append('<li>' + ' · '.join(text(part) for part in details) + '</li>')
         page.append('</ol>')
+        timeline = board["timeline"]
+        if timeline["span_hours"] and any(lane["tasks"] for lane in timeline["lanes"]):
+            span = timeline["span_hours"]
+            step = next((value for value in (1, 2, 3, 4, 6, 8, 12, 24) if span / value <= 6), max(1, (span + 5) // 6))
+            page.append('<h2>排程时间线</h2><div class="tl">')
+            page.append('<div class="tl-row tl-axis"><span class="tl-owner"></span><div class="tl-track">')
+            hour = 0
+            while hour <= span:
+                page.append(f'<span class="tl-tick" style="left:{hour / span * 100:.2f}%">{hour}h</span>')
+                hour += step
+            if hour - step != span:
+                page.append(f'<span class="tl-tick" style="left:100%">{span}h</span>')
+            page.append('</div></div>')
+            for lane in timeline["lanes"]:
+                page.append(f'<div class="tl-row"><span class="tl-owner">{text(lane["owner"])}</span><div class="tl-track">')
+                for task in lane["tasks"]:
+                    left = task["start"] / span * 100
+                    width = (task["finish"] - task["start"]) / span * 100
+                    critical = " critical" if task["critical"] else ""
+                    page.append(
+                        f'<span class="tl-bar{critical}" style="left:{left:.2f}%;width:{width:.2f}%" '
+                        f'title="{text(task["title"])} 第 {task["start"]}–{task["finish"]} 小时">'
+                        f'{text(task["title"])}</span>')
+                page.append('</div></div>')
+            page.append('</div>')
     page.append('</main></html>')
     return "\n".join(page)
 

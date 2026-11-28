@@ -369,9 +369,52 @@ function renderPlans() {
   elements.plans.replaceChildren(...cards);
 }
 
+function renderTimeline() {
+  const panel = elements.timeline;
+  const timeline = state.execution?.timeline;
+  if (!timeline || !timeline.lanes.some(lane => lane.tasks.length)) {
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  const span = timeline.span_hours;
+  const step = [1, 2, 3, 4, 6, 8, 12, 24].find(value => span / value <= 6) || Math.ceil(span / 6);
+  const ticks = [];
+  for (let hour = 0; hour <= span; hour += step) ticks.push(hour);
+  if (ticks[ticks.length - 1] !== span) ticks.push(span);
+  const axis = node("div", "timeline-row timeline-axis",
+    node("span", "lane-name", ""),
+    node("div", "lane-track", ...ticks.map(hour => {
+      const tick = node("span", "tick", hour + "h");
+      tick.style.left = (hour / span * 100) + "%";
+      return tick;
+    })));
+  const lanes = timeline.lanes.map(lane => {
+    const track = node("div", "lane-track");
+    for (const task of lane.tasks) {
+      const bar = node("div", "bar" + (task.critical ? " critical" : ""), node("span", "", task.title));
+      bar.style.left = (task.start / span * 100) + "%";
+      bar.style.width = ((task.finish - task.start) / span * 100) + "%";
+      bar.title = `${task.title} · 第 ${task.start}–${task.finish} 小时${task.critical ? " · 关键任务" : ""}`;
+      track.append(bar);
+    }
+    if (!lane.tasks.length) track.append(node("span", "lane-idle", "无剩余任务"));
+    const name = node("span", "lane-name", lane.owner);
+    if (lane.completed.length) name.append(node("small", "", "已完成 " + lane.completed.length + " 项"));
+    return node("div", "timeline-row", name, track);
+  });
+  panel.replaceChildren(
+    node("div", "timeline-head", node("h3", "", "排程时间线"),
+      node("div", "timeline-legend", node("span", "swatch"), "可调整",
+        node("span", "swatch critical"), "关键任务")),
+    node("div", "timeline-scroll", node("div", "timeline", axis, ...lanes)));
+  panel.hidden = false;
+}
+
 function renderTasks() {
   const plan = state.active_plan;
   elements["execution-overview"].hidden = !plan;
+  renderTimeline();
   if (!plan) {
     executionRevision = null;
     elements["execution-count"].textContent = "";

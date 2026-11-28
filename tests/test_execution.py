@@ -105,3 +105,27 @@ class ExecutionTests(unittest.TestCase):
         board = execution_board({"tasks": tasks})
         self.assertEqual(board["tasks"]["c"]["float_hours"], 3)
         self.assertEqual(board["tasks"]["c"]["status"], "ready")
+
+    def test_timeline_groups_remaining_work_by_owner(self):
+        project = Project()
+        view = approve_hybrid(project)
+        timeline = view["execution"]["timeline"]
+        self.assertEqual(timeline["span_hours"], 9)
+        self.assertEqual([lane["owner"] for lane in timeline["lanes"]],
+                         ["场务组", "活动组", "技术组", "报名组", "宣传组"])
+        self.assertEqual(timeline["lanes"][0]["tasks"], [
+            {"id": "venue", "title": "确认场地和场次", "start": 0, "finish": 2, "critical": False}])
+        stream = timeline["lanes"][2]["tasks"][0]
+        self.assertEqual((stream["start"], stream["finish"], stream["critical"]), (0, 4, True))
+        view = project.update_task("venue", True, view["revision"])
+        lane = view["execution"]["timeline"]["lanes"][0]
+        self.assertEqual((lane["tasks"], lane["completed"]), ([], ["确认场地和场次"]))
+        self.assertEqual(view["execution"]["timeline"]["span_hours"], 9)
+
+    def test_offline_report_draws_the_schedule_timeline(self):
+        project = Project()
+        approve_hybrid(project)
+        report = send_http(project, "/report.html")[2].decode("utf-8")
+        self.assertIn("排程时间线", report)
+        self.assertIn('<span class="tl-bar critical"', report)
+        self.assertIn("完成直播联调", report)

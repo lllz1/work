@@ -70,8 +70,21 @@ def execution_board(plan):
         latest_start = row["start"] + row["float_hours"]
         for dep in predecessors[key]:
             latest_finish[dep] = min(latest_finish[dep], latest_start)
+    lanes = []
+    for task in plan["tasks"]:
+        lane = next((item for item in lanes if item["owner"] == task["owner"]), None)
+        if lane is None:
+            lane = {"owner": task["owner"], "tasks": [], "completed": []}
+            lanes.append(lane)
+        row = rows[task["id"]]
+        if task["done"]:
+            lane["completed"].append(task.get("title", task["id"]))
+        else:
+            lane["tasks"].append({"id": task["id"], "title": task.get("title", task["id"]), "start": row["start"],
+                                  "finish": row["finish"], "critical": row["float_hours"] == 0})
     return {"remaining_hours": remaining, "completed_count": len(done),
-            "ready_count": sum(row["status"] == "ready" for row in rows.values()), "tasks": rows}
+            "ready_count": sum(row["status"] == "ready" for row in rows.values()), "tasks": rows,
+            "timeline": {"span_hours": remaining, "lanes": lanes}}
 
 
 def evaluate_rule(rule, facts):
