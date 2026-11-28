@@ -188,7 +188,13 @@ footer { margin: 0 auto 28px; color: var(--muted); text-align: center; font-size
   .metric:nth-child(n + 3) { border-top: 1px solid #365a50; }
   .panel { padding: 16px; }
   .plan-list, .evidence-grid { grid-template-columns: 1fr; }
-  .timeline-row { grid-template-columns: 68px minmax(0, 1fr); }
+  .timeline { min-width: 0; }
+  .timeline-row { grid-template-columns: 62px minmax(0, 1fr); gap: 6px; }
+  .lane-name { font-size: .72rem; }
+  .lane-name small { font-size: .62rem; white-space: nowrap; }
+  .bar { padding: 0; }
+  .bar span { display: none; }
+  .tick { font-size: .62rem; }
   th, td { padding: 7px; }
   .execution-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .execution-table, .execution-table tbody { display: block; }
