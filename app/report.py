@@ -134,6 +134,9 @@ def report_html(state):
                         f'{text(task["title"])}</span>')
                 page.append('</div></div>')
             page.append('</div>')
+        if state.get("digest"):
+            page.append('<h2>执行进展摘要</h2>')
+            page.append(f'<pre class="notice">{text(state["digest"]["text"])}</pre>')
         if state.get("notices"):
             page.append('<h2>分组通知</h2>')
             for notice in state["notices"]:

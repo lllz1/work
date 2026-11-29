@@ -89,7 +89,13 @@
     </section>
 
     <section id="execution" class="panel" aria-labelledby="execution-title">
-      <div class="section-top"><h2 id="execution-title">执行清单</h2><span id="execution-count" class="count"></span></div>
+      <div class="section-top">
+        <h2 id="execution-title">执行清单</h2>
+        <div class="section-actions">
+          <a id="export-execution" class="quiet" href="/execution.csv" download="执行清单.csv" hidden>导出执行清单</a>
+          <span id="execution-count" class="count"></span>
+        </div>
+      </div>
       <div id="execution-overview" hidden>
         <h3 id="execution-plan"></h3>
         <p id="execution-timing" aria-live="polite"></p>
@@ -107,6 +113,14 @@
         </div>
       </div>
       <div id="tasks"></div>
+      <details id="digest" class="digest" hidden>
+        <summary><strong>执行进展摘要</strong><span>复制给全体成员</span></summary>
+        <div class="digest-actions">
+          <span class="muted">汇总完成情况、下一步、负责人剩余和截止风险。</span>
+          <button id="copy-digest" class="outline" type="button">复制摘要</button>
+        </div>
+        <pre id="digest-text" class="notice-text"></pre>
+      </details>
       <details id="notices" class="notices" hidden>
         <summary><strong>分组通知草稿</strong><span>按小组复制任务安排</span></summary>
         <div id="notice-list"></div>

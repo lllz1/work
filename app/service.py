@@ -9,6 +9,7 @@ from threading import Lock
 from . import __version__
 from .case import DESCRIPTION, FACTS, SAMPLES, TITLE, plan_options
 from .changes import ChangeError, read_local, validate_updates
+from .digest import progress_digest
 from .imports import read_facts_csv
 from .notices import owner_notices
 from .planner import analyze, baseline, evaluate_plan, execution_board, schedule
@@ -77,6 +78,8 @@ class Project:
         result.update(analyze(result["facts"], result["history"], comparison, previous, result["active_plan"]))
         result["execution"] = execution_board(result["active_plan"], result["facts"]["deadline_hours"])
         result["notices"] = owner_notices(result["active_plan"], result["execution"], result["history"])
+        result["digest"] = progress_digest(result["active_plan"], result["execution"], result["history"],
+                                           result["task_log"])
         result.update({"title": TITLE, "description": DESCRIPTION, "samples": SAMPLES, "mode": self.mode})
         result["version"] = __version__
         result["impact_baseline"] = comparison["title"] if comparison else "原始安排"

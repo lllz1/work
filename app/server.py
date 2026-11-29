@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .agentarts import AgentArts, AgentArtsError
 from .changes import ChangeError
+from .export import execution_csv
 from .report import report_html
 from .service import ConflictError, Project, StateError
 
@@ -67,6 +68,12 @@ class RequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/state":
             self._json(200, self.server.project.view())
+        elif path == "/execution.csv":
+            content = execution_csv(self.server.project.view())
+            if content is None:
+                self._json(404, {"error": "请先确认一个方案，再导出执行清单。"})
+            else:
+                self._send(200, content.encode("utf-8"), "text/csv; charset=utf-8", "execution-plan.csv")
         elif path == "/report.html":
             content = report_html(self.server.project.view()).encode("utf-8")
             self._send(200, content, "text/html; charset=utf-8", "project-report.html")

@@ -110,6 +110,7 @@ function renderControls() {
   elements["scenario-preview"].disabled = busy || !state || !Object.keys(scenarioUpdates()).length;
   elements["scenario-note"].disabled = busy;
   elements["scenario-apply"].disabled = busy || !scenarioDraft || !elements["scenario-note"].value.trim();
+  elements["copy-digest"].disabled = !state?.digest;
   for (const control of document.querySelectorAll("[data-mutation]")) {
     control.disabled = busy || control.dataset.locked === "true";
   }
@@ -431,6 +432,7 @@ function renderTimeline() {
 function renderTasks() {
   const plan = state.active_plan;
   elements["execution-overview"].hidden = !plan;
+  elements["export-execution"].hidden = !plan;
   elements["execution-risk"].hidden = true;
   elements["execution-risk"].textContent = "";
   elements["execution-risk"].classList.remove("urgent");
@@ -516,6 +518,9 @@ function renderTasks() {
 
 elements["task-owner"].addEventListener("change", renderTasks);
 elements["task-filter"].addEventListener("change", renderTasks);
+elements["copy-digest"].addEventListener("click", () => {
+  if (state?.digest) copyText(state.digest.text, "已复制执行进展摘要。");
+});
 
 function renderNotices() {
   const notices = state.notices || [];
@@ -539,6 +544,12 @@ function renderNotices() {
   all.addEventListener("click", () => copyText(notices.map(notice => notice.text).join("\n\n"), "已复制全部分组通知。"));
   elements["notice-list"].replaceChildren(
     node("div", "notice-actions", node("span", "muted", "每条通知只包含本组任务和当前变更依据。"), all), ...cards);
+}
+
+function renderDigest() {
+  const digest = state.digest;
+  elements.digest.hidden = !digest;
+  elements["digest-text"].textContent = digest ? digest.text : "";
 }
 
 function renderEvidence() {
@@ -580,6 +591,7 @@ function render() {
   renderImpacts();
   renderPlans();
   renderTasks();
+  renderDigest();
   renderNotices();
   renderEvidence();
   renderControls();
