@@ -28,12 +28,12 @@ class ExportTests(unittest.TestCase):
         rows = parse(execution_csv(view))
         self.assertEqual(rows[0], [
             "方案", "修订", "任务", "负责人", "状态", "开始小时", "完成小时",
-            "可延后小时", "关键任务", "立即启动", "等待事项", "完成时间",
+            "可延后小时", "关键任务", "立即启动", "等待事项", "完成时间", "阻塞说明",
         ])
         by_title = {row[2]: row for row in rows[1:]}
         self.assertEqual(by_title["完成直播联调"], [
             "现场加线上直播", "2", "完成直播联调", "技术组", "现在可做",
-            "0", "4", "不可延后", "是", "是", "", "",
+            "0", "4", "不可延后", "是", "是", "", "", "",
         ])
         self.assertEqual(by_title["确认场地和场次"][7], "2")
         self.assertEqual(by_title["更新报名分配表"][10],
@@ -44,7 +44,7 @@ class ExportTests(unittest.TestCase):
         view = project.update_task("venue", True, view["revision"])
         rows = parse(execution_csv(view))
         venue = next(row for row in rows if row[2] == "确认场地和场次")
-        self.assertEqual(venue[4:], ["已完成", "", "", "", "", "", "", "2026-11-29 10:15"])
+        self.assertEqual(venue[4:], ["已完成", "", "", "", "", "", "", "2026-11-29 10:15", ""])
 
         project = Project()
         view = project.add_change(SAMPLES[0]["text"], 0)

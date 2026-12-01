@@ -97,6 +97,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             "/api/import": lambda body: project.import_csv(body.get("filename"), body.get("content"), body.get("revision"), preview=False),
             "/api/approval": lambda body: project.approve(body.get("plan_id"), body.get("revision")),
             "/api/tasks": lambda body: project.update_task(body.get("task_id"), body.get("done"), body.get("revision")),
+            "/api/tasks/blocker": lambda body: project.update_blocker(
+                body.get("task_id"), body.get("blocked"), body.get("note"), body.get("revision")),
             "/api/reset": lambda body: project.reset(body.get("revision")),
         }
         if path not in actions:

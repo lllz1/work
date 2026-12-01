@@ -20,14 +20,23 @@ def owner_workload(plan, board):
     return loads
 
 
+def sentence_text(value):
+    return value.rstrip("。；;！？!? ")
+
+
 def progress_digest(plan, board, history, task_log):
     if plan is None or board is None:
         return None
     tasks = plan["tasks"]
     done = [task for task in tasks if task["done"]]
-    ready = [task for task in tasks if not task["done"] and board["tasks"][task["id"]]["status"] == "ready"]
-    waiting = [task for task in tasks if not task["done"] and board["tasks"][task["id"]]["status"] == "waiting"]
-    queued = [task for task in tasks if not task["done"] and board["tasks"][task["id"]]["status"] == "queued"]
+    blocked = [task for task in tasks if not task["done"] and task.get("blocker")]
+    blocked_ids = {task["id"] for task in blocked}
+    ready = [task for task in tasks if not task["done"] and task["id"] not in blocked_ids
+             and board["tasks"][task["id"]]["status"] == "ready"]
+    waiting = [task for task in tasks if not task["done"] and task["id"] not in blocked_ids
+               and board["tasks"][task["id"]]["status"] == "waiting"]
+    queued = [task for task in tasks if not task["done"] and task["id"] not in blocked_ids
+              and board["tasks"][task["id"]]["status"] == "queued"]
     urgent = [task for task in tasks if board["tasks"][task["id"]].get("start_now")]
     last_at = next((entry.get("at") for entry in reversed(task_log or []) if entry.get("at")), None)
 
@@ -46,6 +55,10 @@ def progress_digest(plan, board, history, task_log):
                      f"当前排程{margin_text}。")
     if urgent:
         lines.append("需立即启动：" + "、".join(f'{task["title"]}（{task["owner"]}）' for task in urgent) + "。")
+    if blocked:
+        lines.append("当前阻塞：" + "；".join(
+            f'{task["title"]}（{task["owner"]}）：{sentence_text(task["blocker"]["note"])}'
+            for task in blocked) + "。")
     if done:
         lines.append("已完成：" + "；".join(f'{task["title"]}（{completed_label(task)}）' for task in done) + "。")
     if ready:

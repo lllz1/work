@@ -8,6 +8,8 @@ let importDraft = null;
 let scenarioRevision;
 let scenarioDraft = null;
 let executionRevision = null;
+let blockerTaskId = null;
+let blockerIsUpdate = false;
 const executionLabels = { ready: "现在可做", waiting: "等待前置", queued: "同组排队", done: "已完成" };
 
 function node(tag, className = "", ...children) {
@@ -54,6 +56,45 @@ async function copyText(text, message) {
   }
   announce(message);
 }
+
+function openBlocker(task) {
+  blockerTaskId = task.id;
+  blockerIsUpdate = Boolean(task.blocker);
+  elements["blocker-title"].textContent = task.blocker ? "更新任务阻塞" : "登记任务阻塞";
+  elements["blocker-task"].textContent = task.owner + " · " + task.title;
+  elements["blocker-note"].value = task.blocker?.note || "";
+  elements["blocker-submit"].textContent = task.blocker ? "更新阻塞" : "登记阻塞";
+  if (!elements["blocker-dialog"].open) elements["blocker-dialog"].showModal();
+  elements["blocker-note"].focus();
+  renderControls();
+}
+
+function closeBlocker() {
+  blockerTaskId = null;
+  blockerIsUpdate = false;
+  elements["blocker-note"].value = "";
+  if (elements["blocker-dialog"].open) elements["blocker-dialog"].close();
+  renderControls();
+}
+
+elements["blocker-form"].addEventListener("submit", event => {
+  event.preventDefault();
+  const note = elements["blocker-note"].value.trim();
+  if (!blockerTaskId || !note || busy) return;
+  mutate("/api/tasks/blocker", { task_id: blockerTaskId, blocked: true, note },
+    blockerIsUpdate ? "任务阻塞已更新。" : "任务阻塞已登记。", closeBlocker);
+});
+elements["blocker-note"].addEventListener("input", renderControls);
+elements["blocker-cancel"].addEventListener("click", closeBlocker);
+elements["blocker-close"].addEventListener("click", closeBlocker);
+elements["blocker-dialog"].addEventListener("click", event => {
+  if (event.target === elements["blocker-dialog"]) closeBlocker();
+});
+elements["blocker-dialog"].addEventListener("close", () => {
+  blockerTaskId = null;
+  blockerIsUpdate = false;
+  renderControls();
+});
 
 async function refreshOnConflict(error) {
   if (error.status === 409) {
@@ -111,6 +152,8 @@ function renderControls() {
   elements["scenario-note"].disabled = busy;
   elements["scenario-apply"].disabled = busy || !scenarioDraft || !elements["scenario-note"].value.trim();
   elements["copy-digest"].disabled = !state?.digest;
+  elements["blocker-note"].disabled = busy;
+  elements["blocker-submit"].disabled = busy || !blockerTaskId || !elements["blocker-note"].value.trim();
   for (const control of document.querySelectorAll("[data-mutation]")) {
     control.disabled = busy || control.dataset.locked === "true";
   }
@@ -410,10 +453,12 @@ function renderTimeline() {
   const lanes = timeline.lanes.map(lane => {
     const track = node("div", "lane-track");
     for (const task of lane.tasks) {
-      const bar = node("div", "bar" + (task.critical ? " critical" : ""), node("span", "", task.title));
+      const bar = node("div", "bar" + (task.critical ? " critical" : "") + (task.blocked ? " blocked" : ""),
+        node("span", "", task.title));
       bar.style.left = (task.start / span * 100) + "%";
       bar.style.width = ((task.finish - task.start) / span * 100) + "%";
-      bar.title = `${task.title} · 第 ${task.start}–${task.finish} 小时${task.critical ? " · 关键任务" : ""}`;
+      bar.title = `${task.title} · 第 ${task.start}–${task.finish} 小时${task.critical ? " · 关键任务" : ""}`
+        + (task.blocked ? " · 已阻塞" : "");
       track.append(bar);
     }
     if (!lane.tasks.length) track.append(node("span", "lane-idle", "无剩余任务"));
@@ -421,11 +466,68 @@ function renderTimeline() {
     if (lane.completed.length) name.append(node("small", "", "已完成 " + lane.completed.length + " 项"));
     return node("div", "timeline-row", name, track);
   });
+  const hasBlocked = timeline.lanes.some(lane => lane.tasks.some(task => task.blocked));
+  const legend = [node("span", "swatch"), "可调整", node("span", "swatch critical"), "关键任务"];
+  if (hasBlocked) legend.push(node("span", "swatch blocked"), "阻塞");
   panel.replaceChildren(
     node("div", "timeline-head", node("h3", "", "排程时间线"),
-      node("div", "timeline-legend", node("span", "swatch"), "可调整",
-        node("span", "swatch critical"), "关键任务")),
+      node("div", "timeline-legend", ...legend)),
     node("div", "timeline-scroll", node("div", "timeline", axis, ...lanes)));
+  panel.hidden = false;
+}
+
+function renderTeamBoard() {
+  const panel = elements["team-board"];
+  const plan = state.active_plan;
+  const board = state.execution;
+  if (!plan || !board) {
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  const selected = elements["task-owner"].value;
+  const owners = [...new Set(plan.tasks.map(task => task.owner))];
+  const cards = owners.map(ownerName => {
+    const tasks = plan.tasks.filter(task => task.owner === ownerName);
+    const done = tasks.filter(task => task.done).length;
+    const open = tasks.filter(task => !task.done);
+    const hours = open.reduce((total, task) => total + task.finish - task.start, 0);
+    const blocked = open.filter(task => task.blocker);
+    const urgent = open.filter(task => board.tasks[task.id].start_now);
+    const next = open.slice().sort((left, right) =>
+      board.tasks[left.id].start - board.tasks[right.id].start)[0];
+    const card = node("button", "team-card" + (selected === ownerName ? " active" : ""));
+    card.type = "button";
+    card.dataset.mutation = "owner";
+    card.disabled = busy;
+    if (selected === ownerName) card.setAttribute("aria-current", "true");
+    card.setAttribute("aria-label", "查看" + ownerName + "任务");
+    const meter = node("span", "team-meter");
+    const fill = node("span");
+    fill.style.width = (tasks.length ? done / tasks.length * 100 : 100) + "%";
+    meter.append(fill);
+    const nextText = blocked.length ? "先解除：" + blocked[0].title
+      : next ? "下一步：" + next.title : "本组任务已完成";
+    const badges = [];
+    if (blocked.length) badges.push(node("span", "team-badge blocked", "阻塞 " + blocked.length + " 项"));
+    if (urgent.length) badges.push(node("span", "team-badge urgent", "需立即启动"));
+    card.append(
+      node("span", "team-head", node("strong", "", ownerName), node("span", "", done + " / " + tasks.length + " 项")),
+      meter,
+      node("span", "team-hours", "剩余 " + hours + " 小时"),
+      node("span", "team-next", nextText),
+      ...badges);
+    card.addEventListener("click", () => {
+      if (busy) return;
+      elements["task-owner"].value = selected === ownerName ? "" : ownerName;
+      elements["task-filter"].value = "";
+      renderTasks();
+    });
+    return card;
+  });
+  panel.replaceChildren(
+    node("div", "team-board-head", node("h3", "", "负责人工作台"), node("span", "muted", "点击卡片筛选负责人")),
+    node("div", "team-cards", ...cards));
   panel.hidden = false;
 }
 
@@ -436,6 +538,7 @@ function renderTasks() {
   elements["execution-risk"].hidden = true;
   elements["execution-risk"].textContent = "";
   elements["execution-risk"].classList.remove("urgent");
+  elements["team-board"].hidden = true;
   renderTimeline();
   if (!plan) {
     executionRevision = null;
@@ -457,6 +560,7 @@ function renderTasks() {
     owner.value = filter.value = "";
     executionRevision = plan.approved_at;
   }
+  renderTeamBoard();
   elements["execution-count"].textContent = `${board.completed_count} / ${plan.tasks.length} 项已完成`;
   elements["execution-plan"].textContent = plan.title;
   elements["execution-timing"].textContent = board.completed_count === plan.tasks.length
@@ -469,16 +573,21 @@ function renderTasks() {
   const urgentText = urgent.length
     ? `需立即启动：${urgent.map(id => lookup[id]?.title || id).join("、")}`
     : "";
-  const riskText = [deadlineText, urgentText].filter(Boolean).join(" · ");
+  const blocked = plan.tasks.filter(task => !task.done && task.blocker);
+  const blockedText = blocked.length
+    ? `阻塞 ${blocked.length} 项：${blocked.map(task => task.title).join("、")}`
+    : "";
+  const riskText = [deadlineText, urgentText, blockedText].filter(Boolean).join(" · ");
   elements["execution-risk"].textContent = riskText;
   elements["execution-risk"].hidden = !riskText;
-  elements["execution-risk"].classList.toggle("urgent", urgent.length > 0);
+  elements["execution-risk"].classList.toggle("urgent", urgent.length > 0 || blocked.length > 0);
   const headers = ["任务", "负责人", "从现在起", "可延后", "等待事项", "任务状态"];
   const thead = node("thead", "", node("tr", "", ...headers.map(text => node("th", "", text))));
   const visible = plan.tasks.filter(task => {
     const row = board.tasks[task.id];
     const matches = filter.value === "critical" ? row.float_hours === 0
       : filter.value === "urgent" ? row.start_now
+      : filter.value === "blocked" ? row.blocked
       : !filter.value || row.status === filter.value;
     return matches && (!owner.value || task.owner === owner.value);
   });
@@ -493,14 +602,43 @@ function renderTasks() {
     const waits = row.waiting_for.map(id => lookup[id].title);
     if (row.owner_after && !row.waiting_for.includes(row.owner_after)) waits.push("同组先做「" + lookup[row.owner_after].title + "」");
     const completedFollowers = plan.tasks.filter(other => other.done && other.dependencies.includes(task.id));
-    const locked = task.done ? completedFollowers.length > 0 : row.waiting_for.length > 0;
+    const blocked = Boolean(task.blocker) && !task.done;
+    const locked = task.done ? completedFollowers.length > 0 : row.waiting_for.length > 0 || blocked;
     checkbox.dataset.locked = String(locked);
     checkbox.disabled = busy || locked;
-    const status = task.carried_from ? "沿用完成" : row.start_now ? "现在可做 · 立即启动" : executionLabels[row.status];
+    const status = task.carried_from ? "沿用完成" : blocked ? "已阻塞"
+      : row.start_now ? "现在可做 · 立即启动" : executionLabels[row.status];
     const label = node("label", "task-status", checkbox, status);
     if (locked) {
-      label.title = task.done ? "撤销前请先撤销后续任务：" + completedFollowers.map(item => item.title).join("、")
+      label.title = blocked ? "请先解除阻塞：" + task.blocker.note
+        : task.done ? "撤销前请先撤销后续任务：" + completedFollowers.map(item => item.title).join("、")
         : "等待完成：" + waits.join("、");
+    }
+    const statusCell = node("td", "", label);
+    if (blocked) {
+      const edit = node("button", "text-button", "更新原因");
+      edit.type = "button";
+      edit.dataset.mutation = "blocker";
+      edit.setAttribute("aria-label", "更新" + task.title + "的阻塞原因");
+      edit.addEventListener("click", () => openBlocker(task));
+      const unblock = node("button", "text-button", "解除阻塞");
+      unblock.type = "button";
+      unblock.dataset.mutation = "blocker";
+      unblock.setAttribute("aria-label", "解除" + task.title + "的阻塞");
+      unblock.title = "解除后会记录在操作记录中";
+      unblock.addEventListener("click", () => {
+        mutate("/api/tasks/blocker", { task_id: task.id, blocked: false },
+          "任务阻塞已解除。");
+      });
+      statusCell.append(node("small", "blocker-note", task.blocker.note),
+        node("span", "blocker-actions", edit, unblock));
+    } else if (!task.done) {
+      const report = node("button", "text-button", "报告阻塞");
+      report.type = "button";
+      report.dataset.mutation = "blocker";
+      report.setAttribute("aria-label", "报告" + task.title + "的阻塞");
+      report.addEventListener("click", () => openBlocker(task));
+      statusCell.append(report);
     }
     const title = node("td", "", task.title);
     if (row.float_hours === 0) title.append(node("small", "critical-task", "关键任务"));
@@ -508,9 +646,9 @@ function renderTasks() {
     const cells = [title, node("td", "", task.owner),
       node("td", "", task.done ? "已完成" : `${row.start}–${row.finish} 小时`),
       node("td", "", delay),
-      node("td", "", waits.join("、") || "无"), node("td", "", label)];
+      node("td", "", waits.join("、") || "无"), statusCell];
     cells.forEach((cell, i) => cell.dataset.label = headers[i]);
-    return node("tr", "", ...cells);
+    return node("tr", blocked ? "blocked-row" : "", ...cells);
   });
   elements.tasks.replaceChildren(rows.length ? node("div", "table-wrap", node("table", "execution-table", thead, node("tbody", "", ...rows)))
     : empty("当前筛选条件下没有任务。"));
@@ -572,9 +710,13 @@ function renderEvidence() {
     item.id = `source-${key}`;
     return item;
   }));
-  const log = (state.task_log || []).slice().reverse().map(entry => node("article", "evidence-item",
-    node("h3", "", entry.title),
-    node("p", "", `${entry.owner} · ${entry.done ? "完成" : "撤销完成"} · ${entry.at}`)));
+  const logActions = { done: "完成", undone: "撤销完成", block: "报告阻塞", unblock: "解除阻塞" };
+  const log = (state.task_log || []).slice().reverse().map(entry => {
+    const action = logActions[entry.action] || (entry.done ? "完成" : "撤销完成");
+    const note = entry.note ? " · " + entry.note : "";
+    return node("article", "evidence-item", node("h3", "", entry.title),
+      node("p", "", `${entry.owner} · ${action}${note} · ${entry.at}`));
+  });
   elements["task-log"].replaceChildren(...(log.length ? log : [empty("勾选任务后，这里会记录完成时间。") ]));
   const archives = state.previous_plans.map(plan => node("li", "", `${plan.title} · ${plan.tasks.filter(task => task.done).length} / ${plan.tasks.length} 项完成`));
   elements.archives.replaceChildren(...(archives.length ? [node("details", "", node("summary", "", `已归档方案 ${archives.length} 个`), node("ul", "checks", ...archives))] : []));

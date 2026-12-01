@@ -45,9 +45,11 @@ def execution_board(plan, deadline_hours=None):
     predecessors = {}
     for task in plan["tasks"]:
         key = task["id"]
+        blocked = bool(task.get("blocker")) and not task["done"]
         if key in done:
             rows[key] = {"status": "done", "start": 0, "finish": 0, "waiting_for": [],
-                         "owner_after": None, "float_hours": None, "start_now": False}
+                         "owner_after": None, "float_hours": None, "start_now": False,
+                         "blocked": False, "blocker": None}
             continue
         waiting = [dep for dep in task["dependencies"] if dep not in done]
         earlier = last_for_owner.get(task["owner"])
@@ -58,7 +60,8 @@ def execution_board(plan, deadline_hours=None):
         duration = task["finish"] - task["start"]
         status = "waiting" if waiting else "queued" if earlier else "ready"
         rows[key] = {"status": status, "start": start, "finish": start + duration,
-                     "waiting_for": waiting, "owner_after": earlier}
+                     "waiting_for": waiting, "owner_after": earlier,
+                     "blocked": blocked, "blocker": task.get("blocker") if blocked else None}
         last_for_owner[task["owner"]] = key
 
     remaining = max((row["finish"] for row in rows.values()), default=0)
@@ -72,7 +75,8 @@ def execution_board(plan, deadline_hours=None):
             latest_finish[dep] = min(latest_finish[dep], latest_start)
     for key, row in rows.items():
         if row["float_hours"] is not None:
-            row["start_now"] = row["status"] == "ready" and row["float_hours"] == 0
+            row["start_now"] = (row["status"] == "ready" and row["float_hours"] == 0
+                                and not row["blocked"])
     lanes = []
     for task in plan["tasks"]:
         lane = next((item for item in lanes if item["owner"] == task["owner"]), None)
@@ -84,11 +88,14 @@ def execution_board(plan, deadline_hours=None):
             lane["completed"].append(task.get("title", task["id"]))
         else:
             lane["tasks"].append({"id": task["id"], "title": task.get("title", task["id"]), "start": row["start"],
-                                  "finish": row["finish"], "critical": row["float_hours"] == 0})
+                                  "finish": row["finish"], "critical": row["float_hours"] == 0,
+                                  "blocked": row["blocked"]})
     start_now = [task["id"] for task in plan["tasks"] if rows[task["id"]]["start_now"]]
+    blocked = [task["id"] for task in plan["tasks"] if rows[task["id"]]["blocked"]]
     deadline_margin = None if deadline_hours is None else deadline_hours - remaining
     return {"remaining_hours": remaining, "completed_count": len(done),
-            "ready_count": sum(row["status"] == "ready" for row in rows.values()), "tasks": rows,
+            "ready_count": sum(row["status"] == "ready" and not row["blocked"] for row in rows.values()),
+            "blocked_count": len(blocked), "blocked_tasks": blocked, "tasks": rows,
             "deadline_hours": deadline_hours, "deadline_margin_hours": deadline_margin,
             "start_now": start_now,
             "timeline": {"span_hours": remaining, "lanes": lanes}}

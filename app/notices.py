@@ -20,6 +20,10 @@ def change_summary(change):
     return "；".join(parts)
 
 
+def sentence_text(value):
+    return value.rstrip("。；;！？!? ")
+
+
 def owner_notices(plan, board, history):
     if plan is None or board is None:
         return []
@@ -54,6 +58,11 @@ def owner_notices(plan, board, history):
         urgent = [task["title"] for task in lane["tasks"] if board["tasks"][task["id"]]["start_now"]]
         if urgent:
             body.append("请立即启动：" + "、".join(urgent) + "。")
+        blocked = [task for task in lane["tasks"] if board["tasks"][task["id"]]["blocked"]]
+        if blocked:
+            body.append("当前阻塞：" + "；".join(
+                f'{task["title"]}：{sentence_text(lookup[task["id"]]["blocker"]["note"])}'
+                for task in blocked) + "。")
         if lane["completed"]:
             body.append("已完成：" + "、".join(lane["completed"]))
         if carried:

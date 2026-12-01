@@ -123,7 +123,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual([lane["owner"] for lane in timeline["lanes"]],
                          ["场务组", "活动组", "技术组", "报名组", "宣传组"])
         self.assertEqual(timeline["lanes"][0]["tasks"], [
-            {"id": "venue", "title": "确认场地和场次", "start": 0, "finish": 2, "critical": False}])
+            {"id": "venue", "title": "确认场地和场次", "start": 0, "finish": 2,
+             "critical": False, "blocked": False}])
         stream = timeline["lanes"][2]["tasks"][0]
         self.assertEqual((stream["start"], stream["finish"], stream["critical"]), (0, 4, True))
         view = project.update_task("venue", True, view["revision"])

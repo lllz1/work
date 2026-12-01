@@ -59,8 +59,21 @@ class Project:
         for key in ("history", "previous_plans", "task_log"):
             if not isinstance(data.get(key, []), list):
                 raise StateError(f"项目进度文件中的 {key} 字段格式不正确。")
-        if data.get("active_plan") is not None and not isinstance(data["active_plan"], dict):
+        active_plan = data.get("active_plan")
+        if active_plan is not None and not isinstance(active_plan, dict):
             raise StateError("项目进度文件中的执行方案格式不正确。")
+        if active_plan is not None:
+            tasks = active_plan.get("tasks")
+            if not isinstance(tasks, list):
+                raise StateError("项目进度文件中的执行任务格式不正确。")
+            for task in tasks:
+                if not isinstance(task, dict):
+                    raise StateError("项目进度文件中的执行任务格式不正确。")
+                if "blocker" in task:
+                    blocker = task["blocker"]
+                    note = blocker.get("note") if isinstance(blocker, dict) else None
+                    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 200:
+                        raise StateError("项目进度文件中的任务阻塞说明格式不正确。")
         state = initial_state(revision)
         state.update(data)
         state["facts"] = facts
@@ -206,6 +219,8 @@ class Project:
             task = tasks[task_id]
             if task["done"] == done:
                 return self._view()
+            if done and task.get("blocker"):
+                raise ConflictError("任务仍处于阻塞状态，请先解除阻塞。")
             if done and any(not tasks[key]["done"] for key in task["dependencies"]):
                 raise ConflictError("请先完成它依赖的任务。")
             if not done and any(other["done"] and task_id in other["dependencies"] for other in tasks.values()):
@@ -225,6 +240,45 @@ class Project:
             state.setdefault("task_log", []).append({
                 "task": task_id, "title": task["title"], "owner": task["owner"],
                 "done": done, "at": stamp, "revision": state["revision"]})
+            return self._write(state)
+
+    def update_blocker(self, task_id, blocked, note, revision):
+        if not isinstance(task_id, str) or type(blocked) is not bool:
+            raise ChangeError("请指定任务和阻塞状态。")
+        if blocked and (not isinstance(note, str) or not 1 <= len(note.strip()) <= 200):
+            raise ChangeError("请填写 1 到 200 个字符的阻塞原因。")
+        note = note.strip() if blocked else ""
+        with self.lock:
+            self._check_revision(revision)
+            state = deepcopy(self.state)
+            plan = state["active_plan"]
+            if plan is None:
+                raise ConflictError("请先确认一个方案。")
+            tasks = {task["id"]: task for task in plan["tasks"]}
+            if task_id not in tasks:
+                raise ChangeError("这项任务不在当前方案里。")
+            task = tasks[task_id]
+            current = task.get("blocker")
+            if blocked:
+                if task["done"]:
+                    raise ConflictError("已完成的任务不能登记阻塞。")
+                if current and current.get("note") == note:
+                    return self._view()
+                stamp = self._stamp()
+                task["blocker"] = {"note": note, "at": stamp, "revision": state["revision"] + 1}
+                action = "block"
+            else:
+                if not current:
+                    return self._view()
+                task.pop("blocker", None)
+                stamp = self._stamp()
+                action = "unblock"
+            state["revision"] += 1
+            entry = {"task": task_id, "title": task["title"], "owner": task["owner"],
+                     "done": False, "at": stamp, "revision": state["revision"], "action": action}
+            if blocked:
+                entry["note"] = note
+            state.setdefault("task_log", []).append(entry)
             return self._write(state)
 
     def reset(self, revision):

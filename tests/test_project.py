@@ -189,6 +189,9 @@ class HttpTests(unittest.TestCase):
         self.assertIn(b'id="execution-risk"', body)
         self.assertIn(b'id="digest"', body)
         self.assertIn(b'id="export-execution"', body)
+        self.assertIn(b'id="team-board"', body)
+        self.assertIn(b'id="blocker-dialog"', body)
+        self.assertIn(b'value="blocked"', body)
         self.assertIn("需立即开始".encode("utf-8"), body)
 
         status, _, body = send_http(project, "/api/state")

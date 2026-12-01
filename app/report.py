@@ -19,6 +19,15 @@ def display_value(value, unit):
     return f"{value} {unit}" if unit else str(value)
 
 
+def log_action(entry):
+    return {"done": "完成", "undone": "撤销完成", "block": "报告阻塞", "unblock": "解除阻塞"}.get(
+        entry.get("action"), "完成" if entry.get("done") else "撤销完成")
+
+
+def sentence_text(value):
+    return value.rstrip("。；;！？!? ")
+
+
 def version_note(state):
     return f' · v{state["version"]}' if state.get("version") else ""
 
@@ -95,10 +104,18 @@ def report_html(state):
         if board.get("start_now"):
             urgent = "、".join(text(titles[key]) for key in board["start_now"])
             page.append(f'<p><b>需立即启动：</b>{urgent}。</p>')
+        blocked = [task for task in active["tasks"] if not task["done"] and task.get("blocker")]
+        if blocked:
+            page.append('<p><b>当前阻塞：</b>' + "；".join(
+                f'{text(task["title"])}（{text(task["owner"])}）：'
+                f'{text(sentence_text(task["blocker"]["note"]))}'
+                for task in blocked) + '。</p>')
         page.append('<ol>')
         for task in active["tasks"]:
             row = board["tasks"][task["id"]]
-            details = [task["title"], task["owner"], "沿用完成" if task.get("carried_from") else labels[row["status"]]]
+            status = "沿用完成" if task.get("carried_from") else "已阻塞" if task.get("blocker") and not task["done"] \
+                else labels[row["status"]]
+            details = [task["title"], task["owner"], status]
             if not task["done"]:
                 details.append(f'从现在起第 {row["start"]}–{row["finish"]} 小时')
                 details.append("关键任务，不可延后" if row["float_hours"] == 0 else f'可延后 {row["float_hours"]} 小时')
@@ -107,6 +124,8 @@ def report_html(state):
             earlier = row["owner_after"]
             if earlier and earlier not in row["waiting_for"]:
                 details.append(f'同组先做「{titles[earlier]}」')
+            if task.get("blocker") and not task["done"]:
+                details.append("阻塞：" + task["blocker"]["note"])
             page.append('<li>' + ' · '.join(text(part) for part in details) + '</li>')
         page.append('</ol>')
         timeline = board["timeline"]
@@ -145,9 +164,11 @@ def report_html(state):
     if state.get("task_log"):
         page.append('<h2>执行记录</h2><ul>')
         for entry in state["task_log"]:
-            action = "完成" if entry["done"] else "撤销完成"
-            page.append(f'<li>{text(entry["at"])} · {text(entry["owner"])} · '
-                        f'{text(entry["title"])} · {action}</li>')
+            detail = f'{text(entry["at"])} · {text(entry["owner"])} · ' \
+                     f'{text(entry["title"])} · {log_action(entry)}'
+            if entry.get("note"):
+                detail += f' · {text(entry["note"])}'
+            page.append(f'<li>{detail}</li>')
         page.append('</ul>')
     page.append('</main></html>')
     return "\n".join(page)
@@ -171,7 +192,8 @@ def main():
     if args.sample:
         view = project.add_change(SAMPLES[-1]["text"], 0)
         view = project.approve("hybrid+backup_host", view["revision"])
-        project.update_task("venue", True, view["revision"])
+        view = project.update_task("venue", True, view["revision"])
+        project.update_blocker("stream", True, "直播设备尚未送达，等待设备组确认。", view["revision"])
     with args.output.open("x", encoding="utf-8") as file:
         file.write(report_html(project.view()))
     print(args.output)
