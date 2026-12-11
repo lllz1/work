@@ -7,7 +7,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from .case import FACTS
-from .changes import ChangeError, validate_updates
+from .changes import ClarificationNeeded, validate_updates
 
 
 class AgentArtsError(RuntimeError):
@@ -59,8 +59,14 @@ def read_finished_event(event):
         raise AgentArtsError("AgentArts 缺少约定的变更输出字段。")
     question = raw.get("question")
     if raw["updates"] == {} and isinstance(question, str) and question.strip():
-        raise ChangeError(question.strip()[:240])
+        raise ClarificationNeeded(question.strip()[:240])
     return validate_updates(raw["updates"])
+
+
+def workflow_inputs(query, facts):
+    context = {key: {"label": spec.label, "unit": spec.unit, "value": facts[key],
+                     "type": "integer" if spec.unit else "boolean|null"} for key, spec in FACTS.items()}
+    return {"query": query, "context": json.dumps(context, ensure_ascii=False)}
 
 
 class AgentArts:
@@ -87,9 +93,7 @@ class AgentArts:
         return cls(endpoint, key)
 
     def extract(self, query, facts):
-        context = {key: {"label": spec.label, "unit": spec.unit, "value": facts[key],
-                         "type": "integer" if spec.unit else "boolean|null"} for key, spec in FACTS.items()}
-        payload = {"inputs": {"query": query, "context": json.dumps(context, ensure_ascii=False)}}
+        payload = {"inputs": workflow_inputs(query, facts)}
         request = Request(self.endpoint, method="POST", data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers={
             "Content-Type": "application/json",
             "Accept": "text/event-stream",

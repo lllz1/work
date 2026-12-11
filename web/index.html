@@ -61,6 +61,21 @@
           <textarea id="message" name="message" maxlength="1500" rows="5" required placeholder="例如：主场地最多容纳80人。"></textarea>
           <button type="submit" class="primary" id="analyze-button" disabled>分析影响 <span aria-hidden="true">→</span></button>
         </form>
+        <p id="change-feedback" class="change-feedback" role="status" hidden></p>
+        <section id="change-review" class="change-review" aria-labelledby="change-review-title" hidden>
+          <div class="change-review-head">
+            <h3 id="change-review-title" tabindex="-1">复核识别结果</h3>
+            <span id="change-review-source" class="badge"></span>
+          </div>
+          <dl id="change-review-facts" class="change-review-facts"></dl>
+          <p id="change-review-summary" class="muted"></p>
+          <ul id="change-review-plans" class="checks" hidden></ul>
+          <p id="change-review-archive" class="change-review-archive" hidden></p>
+          <div class="change-review-actions">
+            <button class="primary" id="confirm-change" type="button" disabled>确认并应用</button>
+            <button class="quiet" id="cancel-change" type="button">返回修改</button>
+          </div>
+        </section>
         <div class="sample-area">
           <h3>试用样例</h3>
           <div id="samples" class="samples"></div>

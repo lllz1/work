@@ -34,6 +34,7 @@ def version_note(state):
 
 def report_html(state):
     statuses = {"feasible": "可执行", "pending": "待补证", "blocked": "未通过"}
+    source_labels = {"local": "本地规则", "agentarts": "AgentArts 工作流", "csv": "CSV 导入", "scenario": "推演确认依据"}
     page = ['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
             '<title>项目应变简报</title><style>',
@@ -56,7 +57,8 @@ def report_html(state):
     if not state["history"]:
         page.append('<p>当前采用原始活动资料。</p>')
     for number, change in enumerate(state["history"], 1):
-        origin = " · 推演确认依据" if change.get("source") == "scenario" else ""
+        source = source_labels.get(change.get("source"))
+        origin = f" · {source}" if source else ""
         page.append(f'<article id="{text(change["id"])}"><b>变更 {number}{origin} · {text(change["message"])}</b><ul>')
         for key, value in change["updates"].items():
             spec = state["catalog"][key]

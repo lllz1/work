@@ -1,9 +1,11 @@
 const elements = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
 const statusLabels = { feasible: "可执行", pending: "待补证", blocked: "未通过" };
 const checkLabels = { pass: "通过", fail: "未通过", unknown: "待确认" };
+const changeSources = { local: "本地规则", agentarts: "AgentArts 工作流", csv: "CSV 导入", scenario: "推演确认依据" };
 const operators = { gte: "≥", lt: "<", eq: "=", lte: "≤" };
 let state;
 let busy = false;
+let changeDraft = null;
 let importDraft = null;
 let scenarioRevision;
 let scenarioDraft = null;
@@ -127,15 +129,23 @@ async function mutate(path, body, successMessage, after, revision = state?.revis
   if (!state || busy) return;
   busy = true;
   renderControls();
-  announce(path === "/api/changes" ? "正在分析变更…" : "正在保存…");
+  const applyingChange = path === "/api/changes/apply";
+  if (applyingChange) changeFeedback("正在保存已确认的变更…");
+  else announce("正在保存…");
   try {
     state = await request(path, body, revision);
     announce(successMessage);
     if (after) after();
   } catch (error) {
     await refreshOnConflict(error);
-    announce(error.message, true);
-    elements.status.scrollIntoView({ block: "nearest" });
+    if (applyingChange) {
+      announce("");
+      if (error.status === 409) clearChangeReview();
+      changeFeedback(error.status === 409 ? "预览已失效，请重新分析现场消息。" : error.message, true);
+    } else {
+      announce(error.message, true);
+      elements.status.scrollIntoView({ block: "nearest" });
+    }
   } finally {
     busy = false;
     render();
@@ -143,7 +153,10 @@ async function mutate(path, body, successMessage, after, revision = state?.revis
 }
 
 function renderControls() {
-  elements["analyze-button"].disabled = busy || !state;
+  elements["analyze-button"].disabled = busy || !state || !elements.message.value.trim();
+  elements.message.readOnly = busy;
+  elements["confirm-change"].disabled = busy || !changeDraft;
+  elements["cancel-change"].disabled = busy;
   elements.reset.disabled = busy || !state;
   elements["facts-file"].disabled = busy || !state;
   elements["import-apply"].disabled = busy || !importDraft;
@@ -157,6 +170,35 @@ function renderControls() {
   for (const control of document.querySelectorAll("[data-mutation]")) {
     control.disabled = busy || control.dataset.locked === "true";
   }
+}
+
+function changeFeedback(message, error = false) {
+  const feedback = elements["change-feedback"];
+  feedback.textContent = message;
+  feedback.classList.toggle("error", error);
+  feedback.hidden = !message;
+}
+
+function clearChangeReview() {
+  changeDraft = null;
+  elements["change-review"].hidden = true;
+  changeFeedback("");
+}
+
+function renderChangeReview(preview) {
+  elements["change-review-source"].textContent = changeSources[preview.source];
+  elements["change-review-facts"].replaceChildren(...Object.entries(preview.updates).map(([key, value]) =>
+    node("div", "change-review-row", node("dt", "", state.catalog[key].label),
+      node("dd", "", factValue(key, preview.before[key]) + " → ", node("strong", "", factValue(key, value))))));
+  const plans = preview.feasible_plans;
+  elements["change-review-summary"].textContent = `预计影响 ${preview.affected_count} 项任务 · ${plans.length} 个方案可执行`;
+  elements["change-review-plans"].replaceChildren(...plans.map(plan => node("li", "", `${plan.title} · ${plan.hours} 小时`)));
+  elements["change-review-plans"].hidden = !plans.length;
+  elements["change-review-archive"].textContent = preview.archive_title
+    ? `应用后会归档「${preview.archive_title}」及其进度。` : "";
+  elements["change-review-archive"].hidden = !preview.archive_title;
+  elements["change-review"].hidden = false;
+  elements["change-review-title"].focus();
 }
 
 function clearImport() {
@@ -352,6 +394,8 @@ function renderSamples() {
     button.dataset.mutation = "sample";
     button.addEventListener("click", () => {
       elements.message.value = sample.text;
+      clearChangeReview();
+      renderControls();
       elements.message.focus();
     });
     return button;
@@ -696,7 +740,8 @@ function renderEvidence() {
     const differences = Object.entries(change.updates).map(([key, value]) => (
       `${state.catalog[key].label}：${factValue(key, change.before[key])} → ${factValue(key, value)}`
     )).join("\n");
-    const origin = change.source === "scenario" ? " · 推演确认依据" : "";
+    const source = changeSources[change.source];
+    const origin = source ? " · " + source : "";
     const item = node("article", "evidence-item", node("h3", "", `变更 ${index + 1}${origin}`), node("p", "", change.message), node("p", "", differences));
     for (const [key, evidence] of Object.entries(change.evidence || {})) {
       item.append(node("p", "", state.catalog[key].label + " · 第 " + evidence.line + " 行 · " + evidence.note));
@@ -723,6 +768,10 @@ function renderEvidence() {
 }
 
 function render() {
+  if (changeDraft && changeDraft.revision !== state.revision) {
+    clearChangeReview();
+    changeFeedback("项目已更新，请重新分析现场消息。");
+  }
   if (importDraft && importDraft.revision !== state.revision) {
     clearImport();
     elements["import-preview"].textContent = "项目条件已更新，请重新选择文件预览。";
@@ -739,14 +788,54 @@ function render() {
   renderControls();
 }
 
-elements["change-form"].addEventListener("submit", event => {
+elements.message.addEventListener("input", () => {
+  clearChangeReview();
+  renderControls();
+});
+
+elements["change-form"].addEventListener("submit", async event => {
   event.preventDefault();
-  mutate("/api/changes", { message: elements.message.value }, "变更已录入，影响和方案已重新计算。", () => { elements.message.value = ""; });
+  if (!state || busy) return;
+  clearChangeReview();
+  busy = true;
+  announce("");
+  changeFeedback(state.mode === "agentarts" ? "正在调用 AgentArts 分析现场消息…" : "正在分析现场消息…");
+  renderControls();
+  try {
+    changeDraft = await request("/api/changes/preview", { message: elements.message.value });
+    changeFeedback("");
+    renderChangeReview(changeDraft);
+  } catch (error) {
+    await refreshOnConflict(error);
+    changeFeedback(error.message, true);
+  } finally {
+    busy = false;
+    renderControls();
+  }
+});
+
+elements["confirm-change"].addEventListener("click", () => {
+  if (!changeDraft) return;
+  mutate("/api/changes/apply", { draft_id: changeDraft.draft_id }, "", () => {
+    elements.message.value = "";
+    clearChangeReview();
+    changeFeedback("变更已录入，影响和方案已更新。 ");
+    elements["change-feedback"].append(linkTo("options-title", "查看备选方案"));
+  }, changeDraft.revision);
+});
+
+elements["cancel-change"].addEventListener("click", () => {
+  clearChangeReview();
+  renderControls();
+  elements.message.focus();
 });
 
 elements.reset.addEventListener("click", () => {
   if (window.confirm("清除当前演示的变更与任务进度，恢复样例初始状态？")) {
-    mutate("/api/reset", {}, "已恢复样例初始状态。", () => { elements.message.value = ""; });
+    mutate("/api/reset", {}, "已恢复样例初始状态。", () => {
+      elements.message.value = "";
+      clearChangeReview();
+    });
   }
 });
 

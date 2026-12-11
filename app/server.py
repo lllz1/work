@@ -90,6 +90,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         project = self.server.project
         actions = {
             "/api/changes": lambda body: project.add_change(body.get("message"), body.get("revision")),
+            "/api/changes/preview": lambda body: project.preview_change(body.get("message"), body.get("revision")),
+            "/api/changes/apply": lambda body: project.confirm_change(body.get("draft_id"), body.get("revision")),
             "/api/scenario/preview": lambda body: project.scenario(body.get("updates"), body.get("revision"), preview=True),
             "/api/scenario/apply": lambda body: project.scenario(body.get("updates"), body.get("revision"), preview=False,
                                                                   note=body.get("note")),

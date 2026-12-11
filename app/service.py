@@ -4,6 +4,7 @@ import tempfile
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from secrets import token_urlsafe
 from threading import Lock
 
 from . import __version__
@@ -35,6 +36,7 @@ class Project:
         self.mode = mode
         self.clock = clock or datetime.now
         self.lock = Lock()
+        self._change_drafts = {}
         self.state = initial_state()
         if self.path is not None and self.path.exists():
             self.state = self._load(self.path)
@@ -116,21 +118,55 @@ class Project:
                     file.close()
                     temporary_path.unlink(missing_ok=True)
         self.state = state
+        self._change_drafts.clear()
         return self._view()
 
     def _check_revision(self, revision):
         if type(revision) is not int or self.state["revision"] != revision:
             raise ConflictError("项目已更新，请刷新页面后重试。")
 
-    def add_change(self, message, revision):
+    def _extract_change(self, message, revision):
         if not isinstance(message, str) or not (1 <= len(message.strip()) <= 1500):
             raise ChangeError("请输入 1 到 1500 个字符的变更消息。")
         message = message.strip()
         with self.lock:
             self._check_revision(revision)
             facts = self.state["facts"].copy()
-        proposed = validate_updates(self.extract(message, facts))
+        return message, validate_updates(self.extract(message, facts))
+
+    def add_change(self, message, revision):
+        message, proposed = self._extract_change(message, revision)
         return self._apply_updates(message, proposed, revision, self.mode)
+
+    def preview_change(self, message, revision):
+        message, proposed = self._extract_change(message, revision)
+        with self.lock:
+            self._check_revision(revision)
+            staged = self._stage_change(message, proposed, self.mode)
+            change = staged["history"][-1]
+            forecast = self._view(staged)
+            draft_id = token_urlsafe(18)
+            if len(self._change_drafts) >= 16:
+                self._change_drafts.pop(next(iter(self._change_drafts)))
+            self._change_drafts[draft_id] = message, change["updates"].copy()
+            active = self.state["active_plan"]
+            return {"draft_id": draft_id, "revision": revision, "source": self.mode,
+                    "before": change["before"], "updates": change["updates"],
+                    "affected_count": len(forecast["affected"]),
+                    "feasible_plans": [{"title": plan["title"], "hours": plan["hours"]}
+                                       for plan in forecast["plans"] if plan["status"] == "feasible"],
+                    "archive_title": active["title"] if active else None}
+
+    def confirm_change(self, draft_id, revision):
+        if not isinstance(draft_id, str) or not draft_id:
+            raise ChangeError("请先分析现场消息并复核变更。")
+        with self.lock:
+            self._check_revision(revision)
+            draft = self._change_drafts.get(draft_id)
+            if draft is None:
+                raise ConflictError("预览已失效，请重新分析现场消息。")
+            message, updates = draft
+            return self._write(self._stage_change(message, updates, self.mode))
 
     def import_csv(self, filename, content, revision, *, preview):
         evidence = read_facts_csv(filename, content)

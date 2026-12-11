@@ -8,6 +8,10 @@ class ChangeError(ValueError):
     pass
 
 
+class ClarificationNeeded(ChangeError):
+    pass
+
+
 NUMBER = r"(\d{1,7}|一|两|二|三|四|五|六|七|八|九|十)"
 CHINESE_NUMBERS = {char: value for value, char in enumerate("零一二三四五六七八九十")}
 CHINESE_NUMBERS["两"] = 2
@@ -61,7 +65,9 @@ def read_local(query, facts):
     )
     updates = {}
     candidates = {key: set() for key in NUMERIC_FIELDS | BOOLEAN_FIELDS}
-    for clause in re.split(r"[,。;！!？?\n]+", query):
+    sentences = re.findall(r"([^。;!?\n]+)([。;!?\n]*)", query)
+    clauses = (clause for sentence, ending in sentences if "?" not in ending for clause in sentence.split(","))
+    for clause in clauses:
         if re.search(r"未定|尚未确定|如果|要不|建议|计划|考虑|预计|可能|也许|待确认|不确定|尚未确认|未确认|未落实", clause):
             continue
         for key, patterns in NUMERIC_FIELDS.items():
