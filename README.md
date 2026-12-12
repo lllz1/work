@@ -107,7 +107,7 @@ python -m app.report --state data/state.json --output my-project-report.html
 
 运行中的方案遇到新条件会归档，下一轮影响分析从刚才的执行清单出发。这能覆盖直播联调等首次调整时新增的任务。
 
-接入华为云请参见 [AgentArts 工作流配置](docs/agentarts.md)。默认运行本地模式。当前提供的是单项目演示，初始资料、任务定义与备选方案放在 `app/case.py` 中。
+默认运行本地模式。部署 AgentArts 工作流后，页面支持逐项复核消息原文、运行编号和耗时，并将它们带入变更记录和离线简报。当前提供的是单项目演示，初始资料、任务定义与备选方案放在 `app/case.py` 中。[AgentArts 工作流配置与验收](docs/agentarts.md)
 
 ## 测试
 
@@ -116,7 +116,7 @@ python -m unittest discover -s tests -v
 python -m app.evaluate
 ```
 
-测试覆盖变更复核、方案校验、任务依赖、进度重载、任务阻塞、执行进展摘要、CSV 导出、HTTP 请求处理以及按官方接口构造的 AgentArts 模拟响应。`python -m app.evaluate` 另外验收五条固定样例。联调真实工作流使用 `python -m app.evaluate --agentarts`。
+测试覆盖变更复核、方案校验、任务依赖、进度重载、任务阻塞、执行进展摘要、CSV 导出、HTTP 请求处理以及按官方接口构造的 AgentArts 模拟响应。`python -m app.evaluate` 另外验收五条固定样例。`python -m app.evaluate --debug-input --case combined` 生成控制台调试输入，`python -m app.evaluate --agentarts` 验收已部署的工作流。
 
 ## 恢复 Git 历史
 

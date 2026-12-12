@@ -120,6 +120,7 @@ async function request(path, body, revision = state?.revision) {
   if (!response.ok) {
     const error = new Error(result.error || "操作失败。");
     error.status = response.status;
+    error.workflowRun = result.workflow_run;
     throw error;
   }
   return result;
@@ -172,9 +173,18 @@ function renderControls() {
   }
 }
 
-function changeFeedback(message, error = false) {
+function workflowRunLabel(run) {
+  const details = [];
+  if (run?.execution_id) details.push(`运行编号 ${run.execution_id}`);
+  if (Number.isInteger(run?.duration_ms)) details.push(`云端耗时 ${run.duration_ms} 毫秒`);
+  return details.join(" · ");
+}
+
+function changeFeedback(message, error = false, run) {
   const feedback = elements["change-feedback"];
   feedback.textContent = message;
+  const details = workflowRunLabel(run);
+  if (details) feedback.append(node("span", "workflow-reference", details));
   feedback.classList.toggle("error", error);
   feedback.hidden = !message;
 }
@@ -187,9 +197,16 @@ function clearChangeReview() {
 
 function renderChangeReview(preview) {
   elements["change-review-source"].textContent = changeSources[preview.source];
-  elements["change-review-facts"].replaceChildren(...Object.entries(preview.updates).map(([key, value]) =>
-    node("div", "change-review-row", node("dt", "", state.catalog[key].label),
-      node("dd", "", factValue(key, preview.before[key]) + " → ", node("strong", "", factValue(key, value))))));
+  const run = elements["change-review-run"];
+  run.textContent = workflowRunLabel(preview.workflow_run);
+  run.hidden = !run.textContent;
+  const facts = Object.entries(preview.updates).map(([key, value]) => {
+    const detail = node("dd", "", factValue(key, preview.before[key]) + " → ", node("strong", "", factValue(key, value)));
+    const quote = preview.quotes?.[key];
+    if (quote) detail.append(node("small", "change-quote", `原文「${quote}」`));
+    return node("div", "change-review-row", node("dt", "", state.catalog[key].label), detail);
+  });
+  elements["change-review-facts"].replaceChildren(...facts);
   const plans = preview.feasible_plans;
   elements["change-review-summary"].textContent = `预计影响 ${preview.affected_count} 项任务 · ${plans.length} 个方案可执行`;
   elements["change-review-plans"].replaceChildren(...plans.map(plan => node("li", "", `${plan.title} · ${plan.hours} 小时`)));
@@ -743,6 +760,11 @@ function renderEvidence() {
     const source = changeSources[change.source];
     const origin = source ? " · " + source : "";
     const item = node("article", "evidence-item", node("h3", "", `变更 ${index + 1}${origin}`), node("p", "", change.message), node("p", "", differences));
+    const run = workflowRunLabel(change.workflow_run);
+    if (run) item.append(node("p", "workflow-reference", run));
+    for (const [key, quote] of Object.entries(change.quotes || {})) {
+      item.append(node("p", "", `${state.catalog[key].label} · 原文「${quote}」`));
+    }
     for (const [key, evidence] of Object.entries(change.evidence || {})) {
       item.append(node("p", "", state.catalog[key].label + " · 第 " + evidence.line + " 行 · " + evidence.note));
     }
@@ -807,7 +829,7 @@ elements["change-form"].addEventListener("submit", async event => {
     renderChangeReview(changeDraft);
   } catch (error) {
     await refreshOnConflict(error);
-    changeFeedback(error.message, true);
+    changeFeedback(error.message, true, error.workflowRun);
   } finally {
     busy = false;
     renderControls();

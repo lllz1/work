@@ -67,6 +67,8 @@ textarea { color: var(--ink); background: #f6f9f8; border: 1px solid #cbd9d4; bo
 form .primary { display: flex; justify-content: space-between; }
 .change-feedback { margin-top: 9px; color: var(--accent-dark); font-size: .83rem; line-height: 1.6; overflow-wrap: anywhere; }
 .change-feedback.error { color: #762c26; }
+.workflow-reference { color: var(--muted); font-size: .77rem; line-height: 1.5; overflow-wrap: anywhere; }
+.change-feedback .workflow-reference { display: block; }
 .change-review { display: grid; gap: 9px; margin-top: 14px; padding: 13px; border: 1px solid #bed9ce; border-radius: 9px; background: #f2faf6; }
 .change-review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .change-review-facts { display: grid; gap: 7px; margin: 0; }
@@ -74,6 +76,7 @@ form .primary { display: flex; justify-content: space-between; }
 .change-review-row dt { color: var(--muted); font-size: .77rem; }
 .change-review-row dd { margin: 3px 0 0; font-size: .9rem; font-variant-numeric: tabular-nums; }
 .change-review-row strong { color: var(--accent-dark); }
+.change-quote { display: block; margin-top: 3px; color: var(--muted); font-size: .77rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .change-review .checks { margin: 0; }
 .change-review-archive { padding: 8px; border-radius: 6px; background: #fff2d9; color: #714912; font-size: .78rem; line-height: 1.55; }
 .change-review-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }

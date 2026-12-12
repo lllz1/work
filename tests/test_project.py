@@ -86,9 +86,10 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(project.view()["revision"], view["revision"])
 
 
-def workflow_stream(output, *, status="succeeded", code=1):
+def workflow_stream(output, *, status="succeeded", code=1, **run):
     events = [{"event": "workflow_started"}, {"event": "workflow_finished", "data": {
         "status": {"desc": status, "code": code}, "outputs": {"user_fields": {"change_json": json.dumps(output)}},
+        **run,
     }}]
     return io.BytesIO(b"\n\n".join(b"data: " + json.dumps(event).encode() for event in events))
 
@@ -108,6 +109,7 @@ class AgentArtsTests(unittest.TestCase):
         self.assertEqual(view["history"][0]["source"], "agentarts")
         request = request_args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer fixture-key")
+        self.assertEqual(request.get_header("X-invoke-mode"), "published")
         inputs = json.loads(request.data)["inputs"]
         self.assertEqual(inputs["query"], "主会场只收八十位。")
         self.assertEqual(json.loads(inputs["context"])["room_capacity"]["value"], 200)
@@ -117,8 +119,20 @@ class AgentArtsTests(unittest.TestCase):
             read_result(workflow_stream({}, status="failed", code=2))
         with self.assertRaisesRegex(ChangeError, "请确认"):
             read_result(workflow_stream({"updates": {}, "question": "请确认场地最终容量。"}))
-        with self.assertRaises(ChangeError):
+        with self.assertRaises(AgentArtsError):
             read_result(workflow_stream({"updates": {"room_capacity": True}}))
+
+    def test_multiline_transport_and_error_before_finished_event(self):
+        response = io.BytesIO(b'event: message\r\ndata: {"event":"workflow_finished",\r\n'
+                              b'data: "data":{"status":{"code":1,"desc":"succeeded"},'
+                              b'"outputs":{"responseContent":{"updates":{"room_capacity":80}}}}}\r\n\r\n')
+        self.assertEqual(read_result(response), {"room_capacity": 80})
+        failure = workflow_stream({}, status="failed", code=2, execution_id="exec_failed")
+        response = io.BytesIO(b'data: {"event":"error","data":{"message":"internal detail"}}\n\n' + failure.read())
+        with self.assertRaises(AgentArtsError) as raised:
+            read_result(response)
+        self.assertEqual(raised.exception.workflow_run, {"execution_id": "exec_failed"})
+        self.assertNotIn("internal detail", str(raised.exception))
 
 
 class StateFileTests(unittest.TestCase):

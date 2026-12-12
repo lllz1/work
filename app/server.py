@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .agentarts import AgentArts, AgentArtsError
-from .changes import ChangeError
+from .changes import ChangeError, ClarificationNeeded
 from .export import execution_csv
 from .report import report_html
 from .service import ConflictError, Project, StateError
@@ -110,12 +110,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             result = actions[path](self._body())
         except BadRequest as error:
             self._json(400, {"error": str(error)})
+        except (AgentArtsError, ClarificationNeeded) as error:
+            payload = {"error": str(error)}
+            if error.workflow_run:
+                payload["workflow_run"] = error.workflow_run
+            self._json(502 if isinstance(error, AgentArtsError) else 422, payload)
         except ChangeError as error:
             self._json(422, {"error": str(error)})
         except ConflictError as error:
             self._json(409, {"error": str(error)})
-        except AgentArtsError as error:
-            self._json(502, {"error": str(error)})
         except OSError:
             logging.exception("Failed to process project change")
             self._json(500, {"error": "保存项目失败，请重试。"})
@@ -140,7 +143,7 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     try:
-        project = (Project(args.state_file, extract=provider.extract, mode="agentarts")
+        project = (Project(args.state_file, extract=provider.propose, mode="agentarts")
                    if provider else Project(args.state_file))
     except StateError as error:
         parser.error(str(error))

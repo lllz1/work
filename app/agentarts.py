@@ -1,17 +1,20 @@
 import json
 import os
 import re
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from .case import FACTS
-from .changes import ClarificationNeeded, validate_updates
+from .changes import ChangeError, ChangeProposal, ClarificationNeeded, validate_updates
 
 
 class AgentArtsError(RuntimeError):
-    pass
+    def __init__(self, message, *, workflow_run=None):
+        super().__init__(message)
+        self.workflow_run = workflow_run or {}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -19,32 +22,75 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def read_result(response):
+def event_stream(response):
+    def decode(payload):
+        try:
+            event = json.loads(b"\n".join(payload))
+        except (ValueError, RecursionError) as error:
+            raise AgentArtsError("AgentArts 事件格式无效。") from error
+        if not isinstance(event, dict):
+            raise AgentArtsError("AgentArts 事件格式无效。")
+        return event
+
     size = 0
+    payload = []
     while line := response.readline(131073):
         size += len(line)
         if len(line) > 131072 or size > 1048576:
             raise AgentArtsError("AgentArts 响应超过读取限制。")
-        if not line.startswith(b"data:"):
-            continue
-        try:
-            event = json.loads(line[5:])
-        except (ValueError, UnicodeError) as error:
-            raise AgentArtsError("AgentArts 事件格式无效。") from error
-        if not isinstance(event, dict):
-            raise AgentArtsError("AgentArts 事件格式无效。")
-        if event.get("event") in {"exception", "error"}:
-            raise AgentArtsError("AgentArts 工作流运行失败，请查看运行时日志。")
-        if event.get("event") == "workflow_finished":
-            return read_finished_event(event)
+        if line.startswith(b"data:"):
+            payload.append(line[5:].rstrip(b"\r\n"))
+        elif payload and line in (b"\n", b"\r\n"):
+            yield decode(payload)
+            payload.clear()
+    if payload:
+        yield decode(payload)
+
+
+def workflow_details(data):
+    if not isinstance(data, dict):
+        return {}
+    result = {}
+    execution_id = data.get("execution_id")
+    if isinstance(execution_id, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", execution_id):
+        result["execution_id"] = execution_id
+    start, end = data.get("start_time"), data.get("end_time")
+    if type(start) is int and type(end) is int and 0 <= start <= end:
+        result["duration_ms"] = end - start
+    return result
+
+
+def read_proposal(response, query=None):
+    failure = None
+    for event in event_stream(response):
+        kind, data = event.get("event"), event.get("data")
+        if kind in ("exception", "error"):
+            failure = workflow_details(data)
+        elif kind == "workflow_finished":
+            if failure is not None:
+                raise AgentArtsError("AgentArts 工作流运行失败，请查看运行时日志。",
+                                     workflow_run=failure | workflow_details(data))
+            return read_finished_event(data, query)
+        elif kind == "end":
+            break
+    if failure is not None:
+        raise AgentArtsError("AgentArts 工作流运行失败，请查看运行时日志。", workflow_run=failure)
     raise AgentArtsError("AgentArts 未返回工作流完成事件。")
 
 
-def read_finished_event(event):
-    data = event.get("data")
+def read_result(response):
+    return read_proposal(response).updates
+
+
+def read_finished_event(data, query):
+    run = workflow_details(data)
     status = data.get("status") if isinstance(data, dict) else None
-    if not isinstance(status, dict) or status.get("code") != 1 or status.get("desc") != "succeeded":
-        raise AgentArtsError("AgentArts 工作流未成功完成。")
+    if not isinstance(status, dict) or type(status.get("code")) is not int or status["code"] != 1:
+        raise AgentArtsError("AgentArts 工作流未成功完成，请查看运行时日志。", workflow_run=run)
+    if status.get("desc") == "waiting":
+        raise AgentArtsError("AgentArts 工作流正在等待节点输入，请检查是否按指南配置为单次执行。", workflow_run=run)
+    if status.get("desc") != "succeeded":
+        raise AgentArtsError("AgentArts 工作流未成功完成，请查看运行时日志。", workflow_run=run)
     outputs = data.get("outputs")
     fields = outputs.get("user_fields") if isinstance(outputs, dict) else None
     raw = fields.get("change_json") if isinstance(fields, dict) else None
@@ -53,14 +99,35 @@ def read_finished_event(event):
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except ValueError as error:
-            raise AgentArtsError("AgentArts 输出不是有效的 JSON，请检查结束节点配置。") from error
+        except (ValueError, RecursionError) as error:
+            raise AgentArtsError("AgentArts 输出不是有效的 JSON，请检查结束节点配置。", workflow_run=run) from error
     if not isinstance(raw, dict) or "updates" not in raw:
-        raise AgentArtsError("AgentArts 缺少约定的变更输出字段。")
-    question = raw.get("question")
-    if raw["updates"] == {} and isinstance(question, str) and question.strip():
-        raise ClarificationNeeded(question.strip()[:240])
-    return validate_updates(raw["updates"])
+        raise AgentArtsError("AgentArts 缺少约定的变更输出字段。", workflow_run=run)
+
+    outcome, question, quotes = raw.get("outcome"), raw.get("question"), raw.get("evidence")
+    if outcome == "invalid":
+        messages = {"input": "输入或模型输出无法解析", "contract": "模型未按约定返回变更或澄清问题",
+                    "field": "模型返回了未定义的字段或无效的值", "evidence": "模型引文与原消息不符或缺失"}
+        issue = raw.get("issue")
+        detail = messages.get(issue) if isinstance(issue, str) else None
+        detail = detail or "变更提取未通过代码节点校验"
+        raise AgentArtsError(f"AgentArts 校验失败。{detail}，请查看代码节点的输入输出。", workflow_run=run)
+    if (outcome in (None, "clarify") and raw["updates"] == {} and quotes in (None, {})
+            and isinstance(question, str) and question.strip()):
+        raise ClarificationNeeded(question.strip()[:240], workflow_run=run, outcome=outcome)
+    if outcome not in (None, "ok") or question is not None:
+        raise AgentArtsError("AgentArts 变更与澄清字段不符合约定，请检查代码节点。", workflow_run=run)
+    try:
+        updates = validate_updates(raw["updates"])
+    except ChangeError as error:
+        raise AgentArtsError("AgentArts 返回了无效的变更字段或值，请检查代码节点。", workflow_run=run) from error
+    if outcome is None and quotes is None:
+        return ChangeProposal(updates, workflow_run=run)
+    if (not isinstance(quotes, dict) or quotes.keys() != updates.keys()
+            or any(not isinstance(quote, str) or not quote.strip() or len(quote) > 240
+                   or (query is not None and quote not in query) for quote in quotes.values())):
+        raise AgentArtsError("AgentArts 返回的引文无法在原消息中逐项核对，请检查代码节点。", workflow_run=run)
+    return ChangeProposal(updates, quotes, run)
 
 
 def workflow_inputs(query, facts):
@@ -93,17 +160,29 @@ class AgentArts:
         return cls(endpoint, key)
 
     def extract(self, query, facts):
+        return self.propose(query, facts).updates
+
+    def propose(self, query, facts):
         payload = {"inputs": workflow_inputs(query, facts)}
         request = Request(self.endpoint, method="POST", data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers={
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
             "Authorization": f"Bearer {self.key}",
             "x-hw-agentarts-session-id": uuid4().hex,
+            "X-Invoke-Mode": "published",
         })
         try:
-            with self.opener.open(request, timeout=15) as response:
-                return read_result(response)
+            with self.opener.open(request, timeout=30) as response:
+                return read_proposal(response, query)
         except HTTPError as error:
-            raise AgentArtsError(f"AgentArts 调用失败（HTTP {error.code}）。请核对部署状态和 API Key。") from error
-        except (URLError, TimeoutError, OSError) as error:
+            error.close()
+            hints = {401: "请核对该运行时的 API Key。", 403: "请核对运行时访问权限和模型授权。",
+                     404: "请核对调用路径和实例的部署版本。", 429: "请核对模型或运行时的调用配额。"}
+            hint = hints.get(error.code, "请查看运行时日志及部署状态。")
+            raise AgentArtsError(f"AgentArts 调用失败（HTTP {error.code}）。{hint}") from error
+        except TimeoutError as error:
+            raise AgentArtsError("AgentArts 响应超时，请查看云端运行日志后重试。") from error
+        except (OSError, HTTPException) as error:
+            if isinstance(error, URLError) and isinstance(error.reason, TimeoutError):
+                raise AgentArtsError("AgentArts 连接超时，请检查网络后重试。") from error
             raise AgentArtsError("暂时无法连接 AgentArts，请检查调用地址和网络。") from error

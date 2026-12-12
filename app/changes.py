@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from dataclasses import dataclass, field
 
 from .case import FACTS
 
@@ -9,7 +10,17 @@ class ChangeError(ValueError):
 
 
 class ClarificationNeeded(ChangeError):
-    pass
+    def __init__(self, message, *, workflow_run=None, outcome=None):
+        super().__init__(message)
+        self.workflow_run = workflow_run or {}
+        self.outcome = outcome
+
+
+@dataclass(frozen=True)
+class ChangeProposal:
+    updates: dict
+    quotes: dict = field(default_factory=dict)
+    workflow_run: dict = field(default_factory=dict)
 
 
 NUMBER = r"(\d{1,7}|一|两|二|三|四|五|六|七|八|九|十)"

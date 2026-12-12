@@ -41,6 +41,7 @@ def report_html(state):
             'body{max-width:58rem;margin:auto;padding:2rem 1rem;font:16px/1.6 system-ui,sans-serif;color:#19332c}',
             'h1,h2{line-height:1.3}h2{margin-top:2rem}details,article{border-top:1px solid #cbdbd3;padding:.6rem 0}',
             'summary{cursor:pointer}p{margin:.45rem 0}.source{color:#52655e}li{margin:.3rem 0}',
+            '.workflow-reference{color:#52655e;font-size:.9rem;overflow-wrap:anywhere}',
             '.tl{margin:.7rem 0}.tl-row{display:flex;gap:.6rem;align-items:center;margin:.32rem 0}',
             '.tl-owner{flex:none;width:4.5em;font-size:.85rem;color:#52655e}',
             '.tl-track{position:relative;flex:1;height:1.5rem;background:#f1f5f3;border-radius:4px}',
@@ -59,7 +60,16 @@ def report_html(state):
     for number, change in enumerate(state["history"], 1):
         source = source_labels.get(change.get("source"))
         origin = f" · {source}" if source else ""
-        page.append(f'<article id="{text(change["id"])}"><b>变更 {number}{origin} · {text(change["message"])}</b><ul>')
+        page.append(f'<article id="{text(change["id"])}"><b>变更 {number}{origin} · {text(change["message"])}</b>')
+        run = change.get("workflow_run", {})
+        details = []
+        if run.get("execution_id"):
+            details.append(f'运行编号 {run["execution_id"]}')
+        if "duration_ms" in run:
+            details.append(f'云端耗时 {run["duration_ms"]} 毫秒')
+        if details:
+            page.append(f'<p class="workflow-reference">{text(" · ".join(details))}</p>')
+        page.append('<ul>')
         for key, value in change["updates"].items():
             spec = state["catalog"][key]
             before = display_value(change["before"][key], spec["unit"])
@@ -67,6 +77,9 @@ def report_html(state):
             row = change.get("evidence", {}).get(key)
             if row:
                 detail += f'（第 {row["line"]} 行 · {row["note"]}）'
+            quote = change.get("quotes", {}).get(key)
+            if quote:
+                detail += f' · 原文「{quote}」'
             page.append(f'<li>{text(spec["label"])} · {text(detail)}</li>')
         page.append('</ul></article>')
     page.append('<h2>受影响的任务</h2>')

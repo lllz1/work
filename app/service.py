@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from secrets import token_urlsafe
@@ -9,7 +10,7 @@ from threading import Lock
 
 from . import __version__
 from .case import DESCRIPTION, FACTS, SAMPLES, TITLE, plan_options
-from .changes import ChangeError, read_local, validate_updates
+from .changes import ChangeError, ChangeProposal, read_local, validate_updates
 from .digest import progress_digest
 from .imports import read_facts_csv
 from .notices import owner_notices
@@ -132,7 +133,13 @@ class Project:
         with self.lock:
             self._check_revision(revision)
             facts = self.state["facts"].copy()
-        return message, validate_updates(self.extract(message, facts))
+        proposal = self.extract(message, facts)
+        if isinstance(proposal, ChangeProposal):
+            proposal = replace(proposal, updates=validate_updates(proposal.updates),
+                               quotes=proposal.quotes.copy(), workflow_run=proposal.workflow_run.copy())
+        else:
+            proposal = ChangeProposal(validate_updates(proposal))
+        return message, proposal
 
     def add_change(self, message, revision):
         message, proposed = self._extract_change(message, revision)
@@ -148,14 +155,18 @@ class Project:
             draft_id = token_urlsafe(18)
             if len(self._change_drafts) >= 16:
                 self._change_drafts.pop(next(iter(self._change_drafts)))
-            self._change_drafts[draft_id] = message, change["updates"].copy()
+            self._change_drafts[draft_id] = message, proposed
             active = self.state["active_plan"]
-            return {"draft_id": draft_id, "revision": revision, "source": self.mode,
-                    "before": change["before"], "updates": change["updates"],
-                    "affected_count": len(forecast["affected"]),
-                    "feasible_plans": [{"title": plan["title"], "hours": plan["hours"]}
-                                       for plan in forecast["plans"] if plan["status"] == "feasible"],
-                    "archive_title": active["title"] if active else None}
+            review = {"draft_id": draft_id, "revision": revision, "source": self.mode,
+                      "before": change["before"], "updates": change["updates"],
+                      "affected_count": len(forecast["affected"]),
+                      "feasible_plans": [{"title": plan["title"], "hours": plan["hours"]}
+                                         for plan in forecast["plans"] if plan["status"] == "feasible"],
+                      "archive_title": active["title"] if active else None}
+            for key in ("quotes", "workflow_run"):
+                if key in change:
+                    review[key] = change[key]
+            return review
 
     def confirm_change(self, draft_id, revision):
         if not isinstance(draft_id, str) or not draft_id:
@@ -165,8 +176,8 @@ class Project:
             draft = self._change_drafts.get(draft_id)
             if draft is None:
                 raise ConflictError("预览已失效，请重新分析现场消息。")
-            message, updates = draft
-            return self._write(self._stage_change(message, updates, self.mode))
+            message, proposal = draft
+            return self._write(self._stage_change(message, proposal, self.mode))
 
     def import_csv(self, filename, content, revision, *, preview):
         evidence = read_facts_csv(filename, content)
@@ -178,7 +189,7 @@ class Project:
                 return {"revision": revision, "rows": [
                     dict(row, key=key, before=current[key]) for key, row in evidence.items()
                 ]}
-        return self._apply_updates(filename.strip(), proposed, revision, "csv", evidence)
+        return self._apply_updates(filename.strip(), ChangeProposal(proposed), revision, "csv", evidence)
 
     def _apply_updates(self, message, proposed, revision, source, evidence=None):
         with self.lock:
@@ -186,10 +197,10 @@ class Project:
             state = self._stage_change(message, proposed, source, evidence)
             return self._write(state)
 
-    def _stage_change(self, message, proposed, source, evidence=None):
+    def _stage_change(self, message, proposal, source, evidence=None):
         state = deepcopy(self.state)
         facts = state["facts"].copy()
-        updates = {key: value for key, value in proposed.items() if value != facts[key]}
+        updates = {key: value for key, value in proposal.updates.items() if value != facts[key]}
         if not updates:
             raise ChangeError("输入与当前条件相同，项目没有新变化。")
         state["revision"] += 1
@@ -197,6 +208,11 @@ class Project:
                   "before": {key: facts[key] for key in updates}, "updates": updates, "source": source}
         if evidence:
             change["evidence"] = {key: evidence[key] for key in updates}
+        quotes = {key: proposal.quotes[key] for key in updates if key in proposal.quotes}
+        if quotes:
+            change["quotes"] = quotes
+        if proposal.workflow_run:
+            change["workflow_run"] = proposal.workflow_run.copy()
         state["history"].append(change)
         state["facts"].update(updates)
         if state["active_plan"] is not None:
@@ -209,14 +225,14 @@ class Project:
         return state
 
     def scenario(self, updates, revision, *, preview, note=None):
-        updates = validate_updates(updates)
+        proposal = ChangeProposal(validate_updates(updates))
         if not preview:
             if not isinstance(note, str) or not 1 <= len(note.strip()) <= 400:
                 raise ChangeError("请填写 1 到 400 字的确认依据。")
-            return self._apply_updates(note.strip(), updates, revision, "scenario")
+            return self._apply_updates(note.strip(), proposal, revision, "scenario")
         with self.lock:
             self._check_revision(revision)
-            staged = self._stage_change("", updates, "scenario")
+            staged = self._stage_change("", proposal, "scenario")
             forecast = self._view(staged)
             return {"revision": revision, "updates": staged["history"][-1]["updates"],
                     "plans": forecast["plans"], "affected": forecast["affected"],

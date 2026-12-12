@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from app.agentarts import AgentArts, workflow_inputs
 from app.agentarts_node import main as validate_workflow_node
 from app.case import SAMPLES
+from app.evaluate import CASES, check_case
 from app.planner import baseline
 from app.service import Project
 from test_project import send_http, workflow_stream
@@ -71,19 +72,71 @@ class ChangeReviewTests(unittest.TestCase):
 
     def test_official_stream_fixture_uses_the_code_node_output(self):
         provider = AgentArts("https://agent.example/runtimes/review-fixture/invocations", "fixture-key")
+        message = "主场地最多容纳80人<现场>。报名人数仍为160人。"
+        calls = []
 
         def open_fixture(request, timeout):
             inputs = json.loads(request.data)["inputs"]
-            model = {"updates": {"room_capacity": 80}, "evidence": {"room_capacity": "最多容纳80人"}}
+            calls.append(inputs["query"])
+            model = {"updates": {"room_capacity": 80, "attendees": 160},
+                     "evidence": {"room_capacity": "最多容纳80人<现场>", "attendees": "报名人数仍为160人"}}
             result = validate_workflow_node(dict(inputs, model_result=json.dumps(model, ensure_ascii=False)))
-            return workflow_stream(json.loads(result["change_json"]))
+            return workflow_stream(json.loads(result["change_json"]), execution_id="exec_review_fixture",
+                                   start_time=1697000000000, end_time=1697000000875)
 
         provider.opener = SimpleNamespace(open=open_fixture)
-        project = Project(extract=provider.extract, mode="agentarts")
-        preview = project.preview_change(SAMPLES[0]["text"], 0)
-        self.assertEqual(preview["updates"], {"room_capacity": 80})
-        self.assertEqual(preview["source"], "agentarts")
-        self.assertEqual(project.view()["revision"], 0)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            project = Project(path, extract=provider.propose, mode="agentarts")
+            status, _, body = send_http(project, "/api/changes/preview", {"message": message, "revision": 0})
+            self.assertEqual(status, 200)
+            preview = json.loads(body)
+            self.assertEqual(preview["updates"], {"room_capacity": 80})
+            self.assertEqual(preview["source"], "agentarts")
+            self.assertEqual(preview["quotes"], {"room_capacity": "最多容纳80人<现场>"})
+            self.assertEqual(preview["workflow_run"], {"execution_id": "exec_review_fixture", "duration_ms": 875})
+            self.assertEqual(project.view()["revision"], 0)
+            self.assertFalse(path.exists())
+
+            status, _, body = send_http(project, "/api/changes/apply", {"draft_id": preview["draft_id"], "revision": 0})
+            self.assertEqual(status, 200)
+            history = json.loads(body)["history"][-1]
+            self.assertEqual(calls, [message])
+            self.assertEqual(history["quotes"], preview["quotes"])
+            self.assertEqual(history["workflow_run"], preview["workflow_run"])
+            restored = Project(path)
+            self.assertEqual(restored.view()["history"][-1], history)
+            report = send_http(restored, "/report.html")[2].decode("utf-8")
+            self.assertIn("原文「最多容纳80人&lt;现场&gt;」", report)
+            self.assertIn("运行编号 exec_review_fixture · 云端耗时 875 毫秒", report)
+
+    def test_agentarts_invalid_output_and_clarification_do_not_write_progress(self):
+        provider = AgentArts("https://agent.example/runtimes/review-fixture/invocations", "fixture-key")
+        project = Project(extract=provider.propose, mode="agentarts")
+        before = project.view()
+        question = "请确认主场地最终限额。"
+        message = "主场地最多容纳80人，对吗？"
+        inputs = workflow_inputs(message, baseline())
+        cases = (
+            ({"updates": {}, "evidence": {}, "question": question}, 422, question),
+            ({"updates": {"room_capacity": 80}, "evidence": {"room_capacity": "编造的引文"}}, 502, "校验失败"),
+        )
+        for model, expected_status, detail in cases:
+            with self.subTest(status=expected_status):
+                output = validate_workflow_node(dict(inputs, model_result=json.dumps(model, ensure_ascii=False)))
+                provider.opener = SimpleNamespace(open=lambda request, timeout: workflow_stream(
+                    json.loads(output["change_json"]), execution_id="exec_no_change"))
+                status, _, body = send_http(project, "/api/changes/preview", {"message": message, "revision": 0})
+                self.assertEqual(status, expected_status)
+                failure = json.loads(body)
+                self.assertIn(detail, failure["error"])
+                self.assertEqual(failure["workflow_run"]["execution_id"], "exec_no_change")
+                self.assertEqual(project.view(), before)
+
+        provider.opener = SimpleNamespace(open=lambda request, timeout: workflow_stream(
+            {"outcome": "ok", "updates": {"room_capacity": 80}, "evidence": {"room_capacity": "编造的引文"}}))
+        self.assertEqual(send_http(project, "/api/changes/preview", {"message": message, "revision": 0})[0], 502)
+        self.assertEqual(project.view(), before)
 
     def test_code_node_rejects_unsupported_values_and_nonmatching_excerpts(self):
         inputs = workflow_inputs(SAMPLES[0]["text"], baseline())
@@ -96,4 +149,31 @@ class ChangeReviewTests(unittest.TestCase):
                 model = json.dumps({"updates": updates, "evidence": evidence}, ensure_ascii=False)
                 output = json.loads(validate_workflow_node(dict(inputs, model_result=model))["change_json"])
                 self.assertEqual(output["updates"], {})
-                self.assertTrue(output["question"])
+                self.assertEqual(output["outcome"], "invalid")
+                self.assertIsNone(output["question"])
+
+    def test_code_node_accepts_fenced_json_and_rejects_mixed_results(self):
+        inputs = workflow_inputs(SAMPLES[0]["text"], baseline())
+        model = {"updates": {"room_capacity": 80}, "evidence": {"room_capacity": "最多容纳80人"}, "question": None}
+        fenced = "```json\n" + json.dumps(model, ensure_ascii=False, indent=2) + "\n```"
+        valid = json.loads(validate_workflow_node(dict(inputs, model_result=fenced))["change_json"])
+        self.assertEqual(valid, dict(model, outcome="ok"))
+        mixed = json.dumps(dict(model, question="请确认容量。"), ensure_ascii=False)
+        invalid = json.loads(validate_workflow_node(dict(inputs, model_result=mixed))["change_json"])
+        self.assertEqual(invalid["issue"], "contract")
+
+    def test_cloud_acceptance_requires_run_id_and_a_current_clarification(self):
+        provider = AgentArts("https://agent.example/runtimes/review-fixture/invocations", "fixture-key")
+        capacity, question = CASES[0], CASES[3]
+        change = {"updates": {"room_capacity": 80}, "evidence": {"room_capacity": "最多容纳80人"}}
+        clarification = {"updates": {}, "evidence": {}, "question": "请确认场地限额。"}
+        for case, output, run, expected in (
+            (capacity, change, {}, False),
+            (capacity, change, {"execution_id": "exec_capacity"}, True),
+            (question, clarification, {"execution_id": "exec_legacy_question"}, False),
+            (question, dict(clarification, outcome="clarify"), {"execution_id": "exec_question"}, True),
+        ):
+            with self.subTest(case=case.key, output=output, run=run):
+                provider.opener = SimpleNamespace(open=lambda request, timeout: workflow_stream(output, **run))
+                result = check_case(Project(extract=provider.propose, mode="agentarts"), case)
+                self.assertEqual(result["passed"], expected, result)
