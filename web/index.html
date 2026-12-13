@@ -13,19 +13,26 @@
       <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">变</span><span>应变台</span></a>
       <nav aria-label="页面导航">
         <a href="#analysis">应变分析</a>
+        <a href="#options">备选方案</a>
         <a href="#execution">执行清单</a>
         <a href="#evidence">证据与记录</a>
       </nav>
-      <a class="quiet" href="/report.html" download="project-report.html">导出简报</a>
-      <button class="quiet" id="reset" type="button" disabled>重置演示</button>
+      <div class="topbar-actions">
+        <a class="quiet" href="/report.html" download="project-report.html">导出简报</a>
+        <button class="quiet" id="reset" type="button" disabled>重置演示</button>
+      </div>
     </div>
   </header>
   <main id="top">
     <section class="hero" aria-labelledby="project-title">
       <div class="hero-info">
-        <div class="hero-meta"><span class="pill">校园活动样例</span><span id="mode"></span></div>
+        <span id="mode" class="hero-mode" hidden></span>
         <h1 id="project-title">校园创客开放日</h1>
         <p id="project-description">面向校内同学的创客作品体验、主讲分享与现场签到。</p>
+        <div id="hero-progress" class="hero-progress" hidden>
+          <a id="hero-active-plan" href="#execution"></a>
+          <span id="hero-plan-progress"></span>
+        </div>
       </div>
       <div class="metrics" id="metrics" aria-label="当前项目约束"></div>
     </section>
@@ -62,21 +69,6 @@
           <button type="submit" class="primary" id="analyze-button" disabled>分析影响 <span aria-hidden="true">→</span></button>
         </form>
         <p id="change-feedback" class="change-feedback" role="status" hidden></p>
-        <section id="change-review" class="change-review" aria-labelledby="change-review-title" hidden>
-          <div class="change-review-head">
-            <h3 id="change-review-title" tabindex="-1">复核识别结果</h3>
-            <span id="change-review-source" class="badge"></span>
-          </div>
-          <p id="change-review-run" class="workflow-reference" hidden></p>
-          <dl id="change-review-facts" class="change-review-facts"></dl>
-          <p id="change-review-summary" class="muted"></p>
-          <ul id="change-review-plans" class="checks" hidden></ul>
-          <p id="change-review-archive" class="change-review-archive" hidden></p>
-          <div class="change-review-actions">
-            <button class="primary" id="confirm-change" type="button" disabled>确认并应用</button>
-            <button class="quiet" id="cancel-change" type="button">返回修改</button>
-          </div>
-        </section>
         <div class="sample-area">
           <h3>试用样例</h3>
           <div id="samples" class="samples"></div>
@@ -93,11 +85,39 @@
       </aside>
 
       <div class="results">
+        <section id="change-review" class="panel change-review" aria-labelledby="change-review-title" hidden>
+          <div class="section-top">
+            <h2 id="change-review-title" tabindex="-1">复核识别结果</h2>
+            <span id="change-review-source" class="badge"></span>
+          </div>
+          <p id="change-review-run" class="workflow-reference" hidden></p>
+          <dl id="change-review-facts" class="change-review-facts"></dl>
+          <div class="review-outcomes">
+            <section class="review-outcome" aria-labelledby="review-impacts-title">
+              <div class="review-heading">
+                <h3 id="review-impacts-title">受影响任务</h3><span id="change-review-impact-count" class="count"></span>
+              </div>
+              <p id="change-review-baseline" class="muted"></p>
+              <div id="change-review-impacts"></div>
+            </section>
+            <section class="review-outcome" aria-labelledby="review-plans-title">
+              <div class="review-heading">
+                <h3 id="review-plans-title">可执行方案</h3><span id="change-review-plan-count" class="count"></span>
+              </div>
+              <div id="change-review-plans"></div>
+            </section>
+          </div>
+          <p id="change-review-archive" class="change-review-archive" hidden></p>
+          <div class="change-review-actions">
+            <button class="primary" id="confirm-change" type="button" disabled>确认并应用</button>
+            <button class="quiet" id="cancel-change" type="button">返回修改</button>
+          </div>
+        </section>
         <section class="panel" aria-labelledby="impact-title">
-          <div class="section-top"><h2 id="impact-title">影响分析</h2><span id="impact-count" class="count"></span></div>
+          <div class="section-top"><h2 id="impact-title" tabindex="-1">影响分析</h2><span id="impact-count" class="count"></span></div>
           <div id="impacts" class="impact-list"></div>
         </section>
-        <section class="panel" aria-labelledby="options-title">
+        <section id="options" class="panel" aria-labelledby="options-title">
           <div class="section-top"><h2 id="options-title">备选方案</h2><span id="plan-count" class="count"></span></div>
           <div id="plans" class="plan-list"></div>
         </section>

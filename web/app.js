@@ -37,6 +37,12 @@ function linkTo(target, text) {
   return link;
 }
 
+function focusHeading(id) {
+  const heading = elements[id];
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: "start" });
+}
+
 function announce(text, error = false) {
   elements.status.textContent = text;
   elements.status.classList.toggle("error", error);
@@ -143,6 +149,7 @@ async function mutate(path, body, successMessage, after, revision = state?.revis
       announce("");
       if (error.status === 409) clearChangeReview();
       changeFeedback(error.status === 409 ? "预览已失效，请重新分析现场消息。" : error.message, true);
+      elements["change-feedback"].scrollIntoView({ block: "nearest" });
     } else {
       announce(error.message, true);
       elements.status.scrollIntoView({ block: "nearest" });
@@ -201,21 +208,45 @@ function renderChangeReview(preview) {
   run.textContent = workflowRunLabel(preview.workflow_run);
   run.hidden = !run.textContent;
   const facts = Object.entries(preview.updates).map(([key, value]) => {
-    const detail = node("dd", "", factValue(key, preview.before[key]) + " → ", node("strong", "", factValue(key, value)));
+    const detail = node("dd", "", node("div", "review-values", node("span", "", factValue(key, preview.before[key])),
+      node("span", "", " → "), node("strong", "", factValue(key, value))));
     const quote = preview.quotes?.[key];
     if (quote) detail.append(node("small", "change-quote", `原文「${quote}」`));
     return node("div", "change-review-row", node("dt", "", state.catalog[key].label), detail);
   });
   elements["change-review-facts"].replaceChildren(...facts);
-  const plans = preview.feasible_plans;
-  elements["change-review-summary"].textContent = `预计影响 ${preview.affected_count} 项任务 · ${plans.length} 个方案可执行`;
-  elements["change-review-plans"].replaceChildren(...plans.map(plan => node("li", "", `${plan.title} · ${plan.hours} 小时`)));
-  elements["change-review-plans"].hidden = !plans.length;
+
+  const affected = preview.affected_tasks || [];
+  const affectedTitles = Object.fromEntries(affected.map(task => [task.id, task.title]));
+  const impacts = affected.map(task => node("li", "review-item",
+    node("div", "review-item-head", node("strong", "", task.title), node("span", "review-owner", task.owner)),
+    node("p", "", impactReasons(task, affectedTitles))));
+  elements["change-review-impact-count"].textContent = `${preview.affected_count} 项`;
+  const baseline = preview.impact_baseline || preview.archive_title || state.impact_baseline;
+  elements["change-review-baseline"].textContent = `对比「${baseline}」`;
+  const noTasks = preview.affected_count ? "确认后可查看任务明细。" : "相对基准没有受影响的任务。";
+  elements["change-review-impacts"].replaceChildren(
+    impacts.length ? node("ul", "review-list", ...impacts) : empty(noTasks)
+  );
+
+  const plans = preview.feasible_plans.map(plan => {
+    const margin = Number.isInteger(plan.slack_hours) ? ` · ${marginLabel(plan.slack_hours)}` : "";
+    const row = node("li", "review-item", node("strong", "", plan.title),
+      node("p", "review-estimate", `准备 ${plan.hours} 小时${margin}`));
+    if (plan.reusable_tasks?.length) {
+      row.append(node("p", "review-reuse", `可沿用「${plan.reusable_tasks.join("」「")}」`));
+    }
+    return row;
+  });
+  elements["change-review-plan-count"].textContent = `${plans.length} 个`;
+  elements["change-review-plans"].replaceChildren(
+    plans.length ? node("ul", "review-list", ...plans) : empty("这组条件下还没有可执行方案。")
+  );
   elements["change-review-archive"].textContent = preview.archive_title
     ? `应用后会归档「${preview.archive_title}」及其进度。` : "";
   elements["change-review-archive"].hidden = !preview.archive_title;
   elements["change-review"].hidden = false;
-  elements["change-review-title"].focus();
+  focusHeading("change-review-title");
 }
 
 function clearImport() {
@@ -393,7 +424,14 @@ function renderHero() {
   elements["project-title"].textContent = state.title;
   elements["project-description"].textContent = state.description;
   elements.mode.textContent = state.mode === "agentarts" ? "AgentArts 已配置" : "本地样例模式";
+  elements.mode.hidden = false;
   elements.version.textContent = state.version || "";
+  const active = state.active_plan;
+  elements["hero-progress"].hidden = !active;
+  if (active) {
+    elements["hero-active-plan"].textContent = active.title + " →";
+    elements["hero-plan-progress"].textContent = `完成 ${state.execution.completed_count}/${active.tasks.length} 项`;
+  }
   const keys = ["attendees", "room_capacity", "host_slots", "deadline_hours"];
   elements.metrics.replaceChildren(...keys.map(key => {
     const fact = state.catalog[key];
@@ -419,13 +457,16 @@ function renderSamples() {
   }));
 }
 
+function impactReasons(task, affectedTitles) {
+  const fields = task.fields.map(key => state.catalog[key].label).join("、");
+  const upstream = task.upstream.map(key => affectedTitles[key]).join("、");
+  return [fields && `${fields}发生变化`, upstream && `依赖「${upstream}」`].filter(Boolean).join("，");
+}
+
 function renderImpacts() {
   elements["impact-count"].textContent = `基于${state.impact_baseline} · ${state.affected.length} 项受影响`;
   const affectedTitles = Object.fromEntries(state.affected.map(task => [task.id, task.title]));
   const items = state.affected.map(task => {
-    const fields = task.fields.map(key => state.catalog[key].label).join("、");
-    const upstream = task.upstream.map(key => affectedTitles[key]).join("、");
-    const reasons = [fields && `${fields}发生变化`, upstream && `依赖「${upstream}」`].filter(Boolean);
     const refs = [linkTo(`source-${task.source}`, state.sources[task.source].label)];
     for (const id of task.changes) {
       const index = state.history.findIndex(change => change.id === id);
@@ -433,7 +474,7 @@ function renderImpacts() {
     }
     return node("article", "impact",
       node("div", "impact-heading", node("h3", "", task.title), node("span", "", task.owner)),
-      node("p", "", reasons.join("，")), node("div", "evidence-links", ...refs));
+      node("p", "", impactReasons(task, affectedTitles)), node("div", "evidence-links", ...refs));
   });
   elements.impacts.replaceChildren(...(items.length ? items : [empty("录入变更后，这里会列出受影响的任务和证据。") ]));
 }
@@ -843,6 +884,7 @@ elements["confirm-change"].addEventListener("click", () => {
     clearChangeReview();
     changeFeedback("变更已录入，影响和方案已更新。 ");
     elements["change-feedback"].append(linkTo("options-title", "查看备选方案"));
+    requestAnimationFrame(() => focusHeading("impact-title"));
   }, changeDraft.revision);
 });
 

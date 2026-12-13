@@ -157,11 +157,15 @@ class Project:
                 self._change_drafts.pop(next(iter(self._change_drafts)))
             self._change_drafts[draft_id] = message, proposed
             active = self.state["active_plan"]
+            feasible_plans = [
+                {"title": plan["title"], "hours": plan["hours"], "slack_hours": plan["slack_hours"],
+                 "reusable_tasks": [task["title"] for task in plan["tasks"] if "carried_from" in task]}
+                for plan in forecast["plans"] if plan["status"] == "feasible"
+            ]
             review = {"draft_id": draft_id, "revision": revision, "source": self.mode,
                       "before": change["before"], "updates": change["updates"],
-                      "affected_count": len(forecast["affected"]),
-                      "feasible_plans": [{"title": plan["title"], "hours": plan["hours"]}
-                                         for plan in forecast["plans"] if plan["status"] == "feasible"],
+                      "affected_count": len(forecast["affected"]), "affected_tasks": forecast["affected"],
+                      "impact_baseline": forecast["impact_baseline"], "feasible_plans": feasible_plans,
                       "archive_title": active["title"] if active else None}
             for key in ("quotes", "workflow_run"):
                 if key in change:

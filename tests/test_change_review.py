@@ -35,7 +35,8 @@ class ChangeReviewTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(draft["before"], {"host_slots": 2, "backup_host_ready": None})
             self.assertEqual(draft["archive_title"], "现场加线上直播")
-            self.assertIn({"title": "现场加线上直播并启用替补主讲", "hours": 9}, draft["feasible_plans"])
+            recommended = next(plan for plan in draft["feasible_plans"] if plan["title"] == "现场加线上直播并启用替补主讲")
+            self.assertEqual(recommended["hours"], 9)
             self.assertEqual(project.view()["active_plan"], before["active_plan"])
             self.assertEqual(path.read_bytes(), original)
 
@@ -50,6 +51,29 @@ class ChangeReviewTests(unittest.TestCase):
             self.assertIsNone(applied["active_plan"])
             self.assertEqual(send_http(project, "/api/changes/apply", payload)[0], 409)
             self.assertIn("AgentArts 工作流", send_http(project, "/report.html")[2].decode("utf-8"))
+
+    def test_preview_shows_impact_and_progress_reuse_before_applying(self):
+        project = Project()
+        project.add_change(SAMPLES[0]["text"], 0)
+        project.approve("hybrid", 1)
+        before = project.update_task("stream", True, 2)
+
+        draft = project.preview_change("截止提前，只剩7小时完成准备。", before["revision"])
+        self.assertEqual(draft["impact_baseline"], "现场加线上直播")
+        self.assertEqual(draft["affected_count"], len(draft["affected_tasks"]))
+        affected = {task["id"]: task for task in draft["affected_tasks"]}
+        self.assertIn("deadline_hours", affected["registration"]["fields"])
+        self.assertNotIn("stream", affected)
+        self.assertIn({"title": "现场加线上直播", "hours": 7, "slack_hours": 0,
+                       "reusable_tasks": ["完成直播联调"]}, draft["feasible_plans"])
+        self.assertEqual(project.view(), before)
+
+        applied = project.confirm_change(draft["draft_id"], before["revision"])
+        self.assertEqual(applied["affected"], draft["affected_tasks"])
+        approved = project.approve("hybrid", applied["revision"])
+        self.assertEqual(approved["execution"]["remaining_hours"], 7)
+        carried = [task["title"] for task in approved["active_plan"]["tasks"] if "carried_from" in task]
+        self.assertEqual(carried, ["完成直播联调"])
 
     def test_preview_expires_at_revision_change_or_server_restart(self):
         project = Project()
