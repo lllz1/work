@@ -61,9 +61,12 @@ def check_case(project, case):
     plan = next((item for item in applied["plans"] if item["id"] == case.plan_id), None)
     if not plan or plan["status"] != "feasible" or plan["hours"] != case.hours:
         return dict(result, detail="预期方案未通过检查，或估算时长与预期不一致。")
+    reviewed_plan = next((item for item in preview["feasible_plans"] if item["title"] == plan["title"]), None)
+    if reviewed_plan is None:
+        return dict(result, detail="确认后的方案缺少对应的复核结果。")
     approved = project.approve(case.plan_id, applied["revision"])
     return dict(result, passed=approved["execution"]["remaining_hours"] == case.hours,
-                plan=plan["title"], hours=approved["execution"]["remaining_hours"])
+                plan=plan["title"], hours=approved["execution"]["remaining_hours"], reviewed_plan=reviewed_plan)
 
 
 def main():

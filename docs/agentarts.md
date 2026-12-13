@@ -55,13 +55,16 @@ AgentArts 从现场消息中提取要变更的字段、值和原文引文。代�
 
 1. 控制台调试通过后，选择「提交版本」并部署至实例，部署时选择 API Key 入站认证。
 2. 回到工作流列表，确认工作流显示为「已提交」，复制「调用路径」。在「托管与运行 → 智能体运行时」找到该工作流 ID 的实例，从访问控制获取对应 API Key。更新代码节点后应重新提交并部署新版。[华为云工作流 API 部署步骤](https://support.huaweicloud.com/api-agentarts/agentarts_07_0047.html)
-3. 在同一个 PowerShell 7 窗口设置两个环境变量，再执行验收和服务启动。API Key 在本机输入原始值，应用会添加 `Bearer` 前缀。
+3. 双击项目目录里的 `start-agentarts-demo.cmd`。按提示填入调用路径和运行时 API Key。密钥输入时不回显，只在本次进程中使用。
+
+启动器先验收五条固定案例，再在场地限额案例的同一项目里完成直播联调并录入「只剩 7 小时」，核对云端运行编号、任务沿用和截止余量。验收通过后会打开一份新的录屏用工作台。结果和简报保存在 `data/agentarts-evidence/run-*/`。首次验收失败时，窗口会提示出错的案例，目录里保留失败记录。
+
+只需要生成验收凭证时可以运行 `python -m app.agentarts_demo --check-only`。在已有调用配置的 PowerShell 7 窗口也可直接启动。
 
 ```powershell
 $env:AGENTARTS_INVOCATION_URL = Read-Host '已部署工作流的调用路径'
 $env:AGENTARTS_API_KEY = Read-Host 'AgentArts API Key' -MaskInput
-python -m app.evaluate --agentarts
-python -m app.server --state-file data/agentarts-demo.json
+python -m app.agentarts_demo
 ```
 
 `python -m app.evaluate --agentarts --case combined` 会单独验收一个命名样例。完整验收跑五条，每条使用独立的项目状态，输出 `execution_id`、平台提供的耗时、实际提取值和引文，或对应的澄清问题。通过要求三个正例的字段、引文、方案以及排程估算符合预期，两个反例均从代码节点返回明确的澄清，五例均有云端运行编号。缺少配置或存在不通过的案例时，命令返回非零退出码。

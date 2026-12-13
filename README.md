@@ -111,6 +111,8 @@ python -m app.report --state data/state.json --output my-project-report.html
 
 默认运行本地模式。部署 AgentArts 工作流后，页面支持逐项复核消息原文、运行编号和耗时，并将它们带入变更记录和离线简报。当前提供的是单项目演示，初始资料、任务定义与备选方案放在 `app/case.py` 中。[AgentArts 工作流配置与验收](docs/agentarts.md)
 
+已部署工作流可用 `start-agentarts-demo.cmd` 验收五条固定案例和连续应变流程，并生成云端运行记录及录屏用工作台。
+
 ## 测试
 
 ```powershell
