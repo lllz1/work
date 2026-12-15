@@ -134,6 +134,68 @@ class AgentArtsTests(unittest.TestCase):
         self.assertEqual(raised.exception.workflow_run, {"execution_id": "exec_failed"})
         self.assertNotIn("internal detail", str(raised.exception))
 
+    def test_structured_error_keeps_safe_diagnostics_and_redacts_secrets(self):
+        detail = ("执行报错，错误码：101563，错误信息：Get model streaming output error, msg=[100025]"
+                  "Model request error: Failed to retrieve the request header. "
+                  "The Authorization header is empty. api_key=super-secret-value "
+                  "Authorization: Bearer top-secret-token https://private.example/account/123\n"
+                  "Traceback (most recent call last):\n  File \"service.py\", line 8")
+        events = [
+            {"event": "error", "data": {
+                "code": "101563", "error_code": "AgentArts.101563", "node_name": "代码",
+                "node_type": "Code", "message": detail,
+            }},
+            {"event": "workflow_finished", "data": {
+                "status": {"code": 2, "desc": "failed"}, "execution_id": "exec_auth",
+                "start_time": 1697000000000, "end_time": 1697000000106,
+            }},
+        ]
+        response = io.BytesIO(b"\n\n".join(b"data: " + json.dumps(event).encode() for event in events))
+        with self.assertRaises(AgentArtsError) as raised:
+            read_result(response)
+        run = raised.exception.workflow_run
+        self.assertEqual(run, {
+            "execution_id": "exec_auth", "duration_ms": 106,
+            "error_code": "AgentArts.101563", "node_name": "代码",
+            "error_message": "模型鉴权失败，部署后的工作流未取得有效的 MaaS Authorization",
+        })
+        message = str(raised.exception)
+        self.assertIn("AgentArts.101563", message)
+        self.assertIn("节点「代码」", message)
+        self.assertIn("模型鉴权失败", message)
+        serialized = json.dumps(run, ensure_ascii=False) + message
+        for secret in ("super-secret-value", "top-secret-token", "private.example", "Traceback"):
+            self.assertNotIn(secret, serialized)
+
+    def test_generic_structured_error_is_shortened_and_sanitized(self):
+        detail = ("上游失败，token=abc123，details: " + "说明" * 120
+                  + "\nFile \"worker.py\", line 9, in run\n" + "y" * 300)
+        event = {"event": "exception", "data": {
+            "code": 123456, "node_name": "HTTP 请求", "message": detail,
+        }}
+        response = io.BytesIO(b"data: " + json.dumps(event).encode())
+        with self.assertRaises(AgentArtsError) as raised:
+            read_result(response)
+        run = raised.exception.workflow_run
+        self.assertEqual(run["error_code"], "AgentArts.123456")
+        self.assertEqual(run["node_name"], "HTTP 请求")
+        self.assertLessEqual(len(run["error_message"]), 180)
+        self.assertTrue(run["error_message"].endswith("…"))
+        self.assertNotIn("abc123", run["error_message"])
+        self.assertNotIn("worker.py", str(raised.exception))
+        self.assertNotIn("y" * 40, str(raised.exception))
+
+    def test_flat_error_event_is_supported(self):
+        response = io.BytesIO(('data: {"event":"error","error_code":"AgentArts.200001",'
+                               '"node_name":"大模型","message":"quota exceeded"}\n\n').encode())
+        with self.assertRaises(AgentArtsError) as raised:
+            read_result(response)
+        self.assertEqual(raised.exception.workflow_run, {
+            "error_code": "AgentArts.200001", "node_name": "大模型",
+            "error_message": "模型调用配额已用尽或触发限流",
+        })
+        self.assertIn("AgentArts.200001", str(raised.exception))
+
 
 class StateFileTests(unittest.TestCase):
     def test_corrupt_state_file_reports_a_clear_error(self):

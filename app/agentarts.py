@@ -60,21 +60,93 @@ def workflow_details(data):
     return result
 
 
+def error_details(data):
+    if not isinstance(data, dict):
+        return {}
+    result = workflow_details(data)
+    code = data.get("error_code") or data.get("code")
+    if isinstance(code, (str, int)) and not isinstance(code, bool):
+        code = str(code).strip()
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", code):
+            result["error_code"] = code
+        elif re.fullmatch(r"[0-9]{1,12}", code):
+            result["error_code"] = f"AgentArts.{code}"
+    node_name = data.get("node_name")
+    if isinstance(node_name, str):
+        node_name = re.sub(r"\s+", " ", node_name).strip()
+        if re.fullmatch(r"[\w\u4e00-\u9fff ._-]{1,40}", node_name):
+            result["node_name"] = node_name
+    reason = safe_error_reason(data.get("message"), structured="error_code" in result)
+    if reason:
+        result["error_message"] = reason
+    return result
+
+
+def safe_error_reason(message, *, structured=False):
+    if not isinstance(message, str):
+        return None
+    text = message.strip()
+    if not text:
+        return None
+    lowered = text.lower()
+    if ("authorization header is empty" in lowered
+            or "failed to retrieve the request header" in lowered):
+        return "模型鉴权失败，部署后的工作流未取得有效的 MaaS Authorization"
+    if "runtime service is not activated" in lowered or "activation failed" in lowered:
+        return "AgentArts 运行时服务未激活或激活失败"
+    if "get model streaming output error" in lowered:
+        return "模型调用失败，请检查模型鉴权、服务状态和调用配额"
+    if any(marker in lowered for marker in ("quota exceeded", "rate limit", "too many requests")):
+        return "模型调用配额已用尽或触发限流"
+    if not structured:
+        return None
+    text = re.split(r"(?i)\bTraceback \(most recent call last\):|(?:\r?\n)\s*File ", text, maxsplit=1)[0]
+    text = re.sub(r"https?://[^\s]+", "[链接已省略]", text)
+    text = re.sub(r"(?i)\b(authorization)\b(\s*[:=：]\s*)(?:(?:bearer|basic)\s+)?[^\s,;，。]+",
+                  r"\1\2[已脱敏]", text)
+    text = re.sub(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}", r"\1 [已脱敏]", text)
+    text = re.sub(
+        r"(?i)\b(api[-_ ]?key|access[-_ ]?key|secret[-_ ]?key|access[-_ ]?token|"
+        r"refresh[-_ ]?token|token|secret|password|密钥)\b(\s*[:=：]\s*)[^\s,;，。]+",
+        r"\1\2[已脱敏]", text)
+    text = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[已脱敏]", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > 180:
+        text = text[:179].rstrip() + "…"
+    return text or None
+
+
+def failure_message(run):
+    if not run:
+        return "AgentArts 工作流运行失败，请查看运行时日志。"
+    facts = []
+    if run.get("error_code"):
+        facts.append(run["error_code"])
+    if run.get("node_name"):
+        facts.append(f"节点「{run['node_name']}」")
+    message = "AgentArts 工作流运行失败"
+    if facts:
+        message += f"（{'，'.join(facts)}）"
+    if run.get("error_message"):
+        return message + f"：{run['error_message'].rstrip('。.!！')}。"
+    return message + "，请查看运行时日志。"
+
+
 def read_proposal(response, query=None):
     failure = None
     for event in event_stream(response):
         kind, data = event.get("event"), event.get("data")
         if kind in ("exception", "error"):
-            failure = workflow_details(data)
+            failure = error_details(event) | error_details(data)
         elif kind == "workflow_finished":
             if failure is not None:
-                raise AgentArtsError("AgentArts 工作流运行失败，请查看运行时日志。",
-                                     workflow_run=failure | workflow_details(data))
+                run = failure | workflow_details(data)
+                raise AgentArtsError(failure_message(run), workflow_run=run)
             return read_finished_event(data, query)
         elif kind == "end":
             break
     if failure is not None:
-        raise AgentArtsError("AgentArts 工作流运行失败，请查看运行时日志。", workflow_run=failure)
+        raise AgentArtsError(failure_message(failure), workflow_run=failure)
     raise AgentArtsError("AgentArts 未返回工作流完成事件。")
 
 
